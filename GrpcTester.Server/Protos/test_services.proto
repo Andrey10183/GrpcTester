@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+option csharp_namespace = "GrpcTester.Server";
+package grpc_tester;
+
+import "google/protobuf/timestamp.proto";
+
+message EchoRequest { string text = 1; string correlation_id = 2; }
+message EchoResponse { string text = 1; string correlation_id = 2; int32 length = 3; }
+message TimeRequest { string time_zone = 1; }
+message TimeResponse { google.protobuf.Timestamp utc_time = 1; string time_zone = 2; string formatted = 3; }
+message SumRequest { repeated int32 values = 1; }
+message SumResponse { int32 sum = 1; int32 count = 2; double average = 3; }
+
+message Product { int32 id = 1; string name = 2; string description = 3; double price = 4; repeated string tags = 5; bool in_stock = 6; }
+message GetProductRequest { int32 id = 1; }
+message GetProductResponse { Product product = 1; bool found = 2; }
+message ListProductsRequest { string category = 1; int32 page_size = 2; int32 page = 3; }
+message ListProductsResponse { repeated Product products = 1; int32 total_count = 2; int32 page = 3; }
+message CreateProductRequest { string name = 1; string description = 2; double price = 3; repeated string tags = 4; }
+message CreateProductResponse { Product product = 1; string message = 2; }
+
+message Account { string id = 1; string display_name = 2; string email = 3; bool active = 4; repeated string roles = 5; google.protobuf.Timestamp created_at = 6; }
+message GetAccountRequest { string id = 1; }
+message GetAccountResponse { Account account = 1; }
+message SearchAccountsRequest { string query = 1; bool active_only = 2; int32 limit = 3; }
+message SearchAccountsResponse { repeated Account accounts = 1; int32 matched = 2; }
+message UpdateAccountRequest { string id = 1; string display_name = 2; string email = 3; bool active = 4; }
+message UpdateAccountResponse { Account account = 1; bool updated = 2; string message = 3; }
+
+service UtilityService {
+  rpc Echo(EchoRequest) returns (EchoResponse);
+  rpc GetTime(TimeRequest) returns (TimeResponse);
+  rpc Sum(SumRequest) returns (SumResponse);
+}
+
+service CatalogService {
+  rpc GetProduct(GetProductRequest) returns (GetProductResponse);
+  rpc ListProducts(ListProductsRequest) returns (ListProductsResponse);
+  rpc CreateProduct(CreateProductRequest) returns (CreateProductResponse);
+}
+
+service AccountService {
+  rpc GetAccount(GetAccountRequest) returns (GetAccountResponse);
+  rpc SearchAccounts(SearchAccountsRequest) returns (SearchAccountsResponse);
+  rpc UpdateAccount(UpdateAccountRequest) returns (UpdateAccountResponse);
+}
