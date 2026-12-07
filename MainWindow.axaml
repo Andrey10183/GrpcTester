@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="GrpcTester.MainWindow" Title="gRPC Studio" Width="1320" Height="820" MinWidth="980" MinHeight="640" Background="#0D1117">
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="GrpcTester.MainWindow" Title="gRPC Tester" Width="1320" Height="820" MinWidth="980" MinHeight="640" Background="#0D1117">
   <Window.Styles>
     <Style Selector="TextBlock"><Setter Property="Foreground" Value="#E6EDF3" /></Style>
     <Style Selector="Button"><Setter Property="Background" Value="#161B22"/><Setter Property="Foreground" Value="#C9D1D9"/><Setter Property="BorderBrush" Value="#30363D"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="12,8"/><Setter Property="CornerRadius" Value="6"/></Style>
@@ -9,43 +9,46 @@
   <Grid RowDefinitions="56,*" ColumnDefinitions="260,*">
     <Border Grid.Row="0" Grid.ColumnSpan="2" BorderBrush="#21262D" BorderThickness="0,0,0,1" Background="#0D1117">
       <Grid ColumnDefinitions="260,*,Auto" Margin="18,0">
-        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><Image Name="BrandIcon" Width="28" Height="28" Stretch="Uniform"/><TextBlock Text="grpc studio" FontSize="16" FontWeight="SemiBold"/><Border Background="#21262D" CornerRadius="4" Padding="6,3" Margin="0,0,0,0"><TextBlock Text="CONCEPT" FontSize="9" Foreground="#8B949E"/></Border></StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Ellipse Width="7" Height="7" Fill="#3FB950"/><TextBlock Text="Локальная сессия" FontSize="11" Foreground="#8B949E"/></StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><Image Name="BrandIcon" Width="28" Height="28" Stretch="Uniform"/><TextBlock Text="gRPC Tester" FontSize="16" FontWeight="SemiBold"/><Border Background="#21262D" CornerRadius="4" Padding="6,3"><TextBlock Text="CONCEPT" FontSize="9" Foreground="#8B949E"/></Border></StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Ellipse Width="7" Height="7" Fill="#3FB950"/><TextBlock Text="Local session" FontSize="11" Foreground="#8B949E"/></StackPanel>
       </Grid>
     </Border>
     <Border Grid.Row="1" Background="#10151C" BorderBrush="#21262D" BorderThickness="0,0,1,0">
       <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="14">
         <StackPanel Spacing="4" Margin="4,8,4,18"><TextBlock Text="WORKSPACE" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/></StackPanel>
-        <Button Grid.Row="1" Name="LoadProtoButton" HorizontalAlignment="Stretch" Click="LoadProto_Click"><StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><TextBlock Text="＋" Foreground="#58A6FF"/><TextBlock Text="Открыть .proto"/></StackPanel></Button>
+        <Button Grid.Row="1" Name="LoadProtoButton" HorizontalAlignment="Stretch" Click="LoadProto_Click"><StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><TextBlock Text="＋" Foreground="#58A6FF"/><TextBlock Text="Open .proto"/></StackPanel></Button>
         <TreeView Grid.Row="2" Name="ServiceTree" Margin="0,18,0,0"/>
-        <StackPanel Grid.Row="3" Spacing="6"><Border Height="1" Background="#21262D" Margin="0,8,0,8"/><TextBlock Name="FileLabel" Text="Файл не загружен" FontSize="11" Foreground="#6E7681" TextTrimming="CharacterEllipsis"/><TextBlock Text="Поддерживается proto3 · unary" FontSize="10" Foreground="#484F58"/></StackPanel>
+        <StackPanel Grid.Row="3" Spacing="6"><Border Height="1" Background="#21262D" Margin="0,8,0,8"/><TextBlock Name="FileLabel" Text="No file loaded" FontSize="11" Foreground="#6E7681" TextTrimming="CharacterEllipsis"/><TextBlock Text="proto3 · unary supported" FontSize="10" Foreground="#484F58"/></StackPanel>
       </Grid>
     </Border>
     <Grid Grid.Row="1" Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="24,20,24,16">
-      <StackPanel Spacing="5"><TextBlock Text="REQUEST" FontSize="10" FontWeight="Bold" Foreground="#6E7681"/><TextBlock Name="MethodTitle" Text="Выберите метод" FontSize="22" FontWeight="SemiBold"/><TextBlock Name="MethodSubtitle" Text="Загрузите .proto файл, чтобы увидеть доступные сервисы" Foreground="#8B949E" FontSize="12"/></StackPanel>
-      <Grid Grid.Row="1" ColumnDefinitions="110,*,Auto" Margin="0,20,0,18">
+      <StackPanel Spacing="5"><TextBlock Text="REQUEST" FontSize="10" FontWeight="Bold" Foreground="#6E7681"/><TextBlock Name="MethodTitle" Text="Select a method" FontSize="22" FontWeight="SemiBold"/><TextBlock Name="MethodSubtitle" Text="Load a .proto file to browse its services and methods" Foreground="#8B949E" FontSize="12"/></StackPanel>
+      <Grid Grid.Row="1" ColumnDefinitions="110,*,Auto,Auto,Auto" Margin="0,20,0,18">
         <Border Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6,0,0,6" Padding="12,9"><TextBlock Text="gRPC / TLS" FontSize="12" Foreground="#58A6FF" VerticalAlignment="Center"/></Border>
-        <TextBox Grid.Column="1" Name="AddressBox" Text="localhost:50051" Watermark="host:port" CornerRadius="0"/><Button Grid.Column="2" Name="CallButton" Click="Call_Click" Background="#238636" BorderBrush="#238636" Foreground="White" Margin="10,0,0,0" FontWeight="SemiBold"><StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="▶"/><TextBlock Text="Вызвать"/></StackPanel></Button>
+        <TextBox Grid.Column="1" Name="AddressBox" Text="localhost:50051" Watermark="host:port" CornerRadius="0"/>
+        <Button Grid.Column="2" Name="CertificateButton" Click="AddCertificate_Click" Margin="8,0,0,0" Padding="10,8"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="♢" Foreground="#58A6FF"/><TextBlock Name="CertificateButtonLabel" Text="Add certificate" MaxWidth="140" TextTrimming="CharacterEllipsis"/></StackPanel></Button>
+        <Button Grid.Column="3" Name="RemoveCertificateButton" Click="RemoveCertificate_Click" IsVisible="False" Margin="6,0,0,0" Padding="9,8" Foreground="#F85149">×</Button>
+        <Button Grid.Column="4" Name="CallButton" Click="Call_Click" Background="#238636" BorderBrush="#238636" Foreground="White" Margin="10,0,0,0" FontWeight="SemiBold"><StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="▶"/><TextBlock Text="Send"/></StackPanel></Button>
       </Grid>
-      <Grid Grid.Row="2" ColumnDefinitions="110,*,Auto">
-        <Border Grid.Column="0" Grid.ColumnSpan="3" Background="#10151C" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Margin="0,0,0,14">
+      <Grid Grid.Row="2" ColumnDefinitions="110,*,Auto,Auto,Auto">
+        <Border Grid.Column="0" Grid.ColumnSpan="5" Background="#10151C" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Margin="0,0,0,14">
           <Expander Name="MetadataExpander" IsExpanded="False" Padding="10,4">
             <Expander.Header><StackPanel Orientation="Horizontal" Spacing="9"><TextBlock Text="▤" Foreground="#58A6FF"/><TextBlock Text="Metadata" FontSize="12" FontWeight="SemiBold"/><TextBlock Name="MetadataCount" Text="0" FontSize="11" Foreground="#8B949E"/></StackPanel></Expander.Header>
             <StackPanel Margin="8,8,8,10" Spacing="8">
               <StackPanel Name="MetadataRows" Spacing="6"/>
-              <Button Name="AddMetadataButton" Click="AddMetadata_Click" HorizontalAlignment="Left" Padding="10,6"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="＋" Foreground="#58A6FF"/><TextBlock Text="Добавить metadata"/></StackPanel></Button>
-              <TextBlock Text="Ключи пишутся строчными буквами; для ключей с суффиксом -bin укажите Base64 значение." FontSize="10" Foreground="#6E7681"/>
+              <Button Name="AddMetadataButton" Click="AddMetadata_Click" HorizontalAlignment="Left" Padding="10,6"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="＋" Foreground="#58A6FF"/><TextBlock Text="Add metadata"/></StackPanel></Button>
+              <TextBlock Text="Keys are sent in lowercase. Values for keys ending in -bin must use Base64." FontSize="10" Foreground="#6E7681"/>
             </StackPanel>
           </Expander>
         </Border>
       </Grid>
       <Grid Grid.Row="3" RowDefinitions="40,*,40,*" Background="#0D1117">
-        <Border BorderBrush="#30363D" BorderThickness="1,1,1,0" CornerRadius="7,7,0,0" Background="#161B22"><StackPanel Orientation="Horizontal" Spacing="22" Margin="16,0" VerticalAlignment="Center"><TextBlock Text="Тело запроса" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="#8B949E"/><TextBlock Name="RequestHint" Text="· отредактируйте значения перед вызовом" FontSize="11" Foreground="#6E7681"/></StackPanel></Border>
+        <Border BorderBrush="#30363D" BorderThickness="1,1,1,0" CornerRadius="7,7,0,0" Background="#161B22"><StackPanel Orientation="Horizontal" Spacing="22" Margin="16,0" VerticalAlignment="Center"><TextBlock Text="Request body" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="#8B949E"/><TextBlock Name="RequestHint" Text="· edit values before sending" FontSize="11" Foreground="#6E7681"/></StackPanel></Border>
         <Border Grid.Row="1" BorderBrush="#30363D" BorderThickness="1" CornerRadius="0,0,7,7" Padding="16,12"><TextBox Name="RequestEditor" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Cascadia Code,Consolas,monospace" FontSize="13" BorderThickness="0" Background="#0D1117" VerticalAlignment="Stretch" HorizontalAlignment="Stretch"/></Border>
-        <Border Grid.Row="2" BorderBrush="#30363D" BorderThickness="1,1,1,0" CornerRadius="7,7,0,0" Background="#161B22" Margin="0,12,0,0"><StackPanel Orientation="Horizontal" Spacing="22" Margin="16,0" VerticalAlignment="Center"><TextBlock Text="Ответ" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="#8B949E"/><TextBlock Name="ResponseHint" Text="· результат вызова появится здесь" FontSize="11" Foreground="#6E7681"/></StackPanel></Border>
+        <Border Grid.Row="2" BorderBrush="#30363D" BorderThickness="1,1,1,0" CornerRadius="7,7,0,0" Background="#161B22" Margin="0,12,0,0"><StackPanel Orientation="Horizontal" Spacing="22" Margin="16,0" VerticalAlignment="Center"><TextBlock Text="Response" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="#8B949E"/><TextBlock Name="ResponseHint" Text="· response will appear here" FontSize="11" Foreground="#6E7681"/></StackPanel></Border>
         <Border Grid.Row="3" BorderBrush="#30363D" BorderThickness="1" CornerRadius="0,0,7,7" Padding="16,12" Margin="0,12,0,0"><TextBox Name="ResponseEditor" AcceptsReturn="True" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Cascadia Code,Consolas,monospace" FontSize="13" BorderThickness="0" Background="#0D1117" VerticalAlignment="Stretch" HorizontalAlignment="Stretch"/></Border>
       </Grid>
-      <Border Grid.Row="4" Background="#161B22" CornerRadius="6" Padding="12,9" Margin="0,12,0,0"><StackPanel Orientation="Horizontal" Spacing="9"><Ellipse Name="StatusDot" Width="7" Height="7" Fill="#6E7681" VerticalAlignment="Center"/><TextBlock Name="StatusText" Text="Готово к работе · выберите метод из списка" FontSize="11" Foreground="#8B949E" VerticalAlignment="Center"/></StackPanel></Border>
+      <Border Grid.Row="4" Background="#161B22" CornerRadius="6" Padding="12,9" Margin="0,12,0,0"><StackPanel Orientation="Horizontal" Spacing="9"><Ellipse Name="StatusDot" Width="7" Height="7" Fill="#6E7681" VerticalAlignment="Center"/><TextBlock Name="StatusText" Text="Ready · select a method to begin" FontSize="11" Foreground="#8B949E" VerticalAlignment="Center"/></StackPanel></Border>
     </Grid>
   </Grid>
 </Window>

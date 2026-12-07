@@ -1,10 +1,13 @@
 using System.Text.Json;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 
 namespace GrpcTester;
 
@@ -19,6 +22,7 @@ public partial class MainWindow : Window
     private ServiceMethod? _selectedMethod;
     private CancellationTokenSource? _addressSaveCancellation;
     private object? _callButtonDefaultContent;
+    private SavedCertificate? _serverCertificate;
 
     public MainWindow()
     {
@@ -26,6 +30,7 @@ public partial class MainWindow : Window
         _callButtonDefaultContent = CallButton.Content;
         SetApplicationIcon();
         RestoreState();
+        UpdateCertificateUi();
         RenderMetadataRows();
         AddressBox.TextChanged += AddressBox_TextChanged;
         Closed += (_, _) => _addressSaveCancellation?.Cancel();
@@ -89,6 +94,15 @@ public partial class MainWindow : Window
             var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(_statePath)) ?? new AppState();
             AddressBox.Text = state.Address;
             _metadata.AddRange(state.Metadata ?? []);
+            if (state.ServerCertificate is not null)
+            {
+                try
+                {
+                    using var certificate = LoadCertificate(Convert.FromBase64String(state.ServerCertificate.DataBase64));
+                    _serverCertificate = state.ServerCertificate;
+                }
+                catch { _serverCertificate = null; }
+            }
             foreach (var saved in state.Protos)
             {
                 try { _documents.Add(ParseProto(saved.Name, saved.SourcePath, saved.Content)); }
@@ -96,21 +110,71 @@ public partial class MainWindow : Window
             }
             RenderProtoTree();
             if (_documents.Count != state.Protos.Count)
-                SetStatus("Некоторые сохранённые .proto не удалось прочитать", "#D29922");
+                SetStatus("Some saved .proto files could not be read", "#D29922");
         }
         catch (Exception ex)
         {
             AddressBox.Text = "localhost:50051";
             RenderProtoTree();
-            SetStatus($"Не удалось загрузить локальные настройки: {ex.Message}", "#F85149");
+            SetStatus($"Could not load local settings: {ex.Message}", "#F85149");
         }
+    }
+
+    private async void AddCertificate_Click(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select a server or CA certificate",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("X.509 certificates") { Patterns = ["*.pem", "*.crt", "*.cer", "*.der"] }]
+        });
+        if (files.Count == 0) return;
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(files[0].Path.LocalPath);
+            using var certificate = LoadCertificate(bytes);
+            _serverCertificate = new SavedCertificate
+            {
+                Name = files[0].Name,
+                DataBase64 = Convert.ToBase64String(certificate.RawData)
+            };
+            UpdateCertificateUi();
+            await SaveStateAsync();
+            SetStatus($"Certificate {files[0].Name} added for TLS validation", "#3FB950");
+        }
+        catch (Exception ex) { SetStatus($"Could not load certificate: {ex.Message}", "#F85149"); }
+    }
+
+    private async void RemoveCertificate_Click(object? sender, RoutedEventArgs e)
+    {
+        _serverCertificate = null;
+        UpdateCertificateUi();
+        await SaveStateAsync();
+        SetStatus("Custom certificate removed", "#8B949E");
+    }
+
+    private void UpdateCertificateUi()
+    {
+        CertificateButtonLabel.Text = _serverCertificate?.Name ?? "Add certificate";
+        RemoveCertificateButton.IsVisible = _serverCertificate is not null;
+        ToolTip.SetTip(CertificateButton, _serverCertificate is null
+            ? "Add a root CA or self-signed server certificate"
+            : $"Replace certificate: {_serverCertificate.Name}");
+    }
+
+    private static X509Certificate2 LoadCertificate(byte[] bytes)
+    {
+        var text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
+        return text.StartsWith("-----BEGIN CERTIFICATE-----", StringComparison.Ordinal)
+            ? X509Certificate2.CreateFromPem(text)
+            : X509CertificateLoader.LoadCertificate(bytes);
     }
 
     private async void LoadProto_Click(object? sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Открыть Protocol Buffers файл",
+            Title = "Open a Protocol Buffers file",
             AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("Protocol Buffers") { Patterns = ["*.proto"] }]
         });
@@ -127,9 +191,9 @@ public partial class MainWindow : Window
             else _documents.Add(document);
             RenderProtoTree();
             await SaveStateAsync();
-            SetStatus($"Загружен {document.Name} · методов: {document.Methods.Count}", "#3FB950");
+            SetStatus($"Loaded {document.Name} · methods: {document.Methods.Count}", "#3FB950");
         }
-        catch (Exception ex) { SetStatus($"Не удалось загрузить proto: {ex.Message}", "#F85149"); }
+        catch (Exception ex) { SetStatus($"Could not load .proto file: {ex.Message}", "#F85149"); }
     }
 
     private ProtoDocument ParseProto(string name, string? sourcePath, string content)
@@ -173,7 +237,7 @@ public partial class MainWindow : Window
             var remove = new Button { Content = "×", Tag = document, Padding = new Avalonia.Thickness(7, 2),
                 Background = Brush("#10151C"), BorderThickness = new Avalonia.Thickness(0), Foreground = Brush("#8B949E"),
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
-            ToolTip.SetTip(remove, "Удалить proto-файл");
+            ToolTip.SetTip(remove, "Remove .proto file");
             remove.Click += RemoveProto_Click;
             fileHeader.Children.Add(remove);
 
@@ -181,15 +245,8 @@ public partial class MainWindow : Window
             foreach (var group in document.Methods.GroupBy(x => x.Service))
             {
                 var serviceHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-                serviceHeader.Children.Add(new Avalonia.Controls.Shapes.Path
-                {
-                    Data = Avalonia.Media.Geometry.Parse(ServiceIconGeometry),
-                    Fill = Brush("#A371F7"),
-                    Width = 16,
-                    Height = 16,
-                    Stretch = Avalonia.Media.Stretch.Uniform,
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-                });
+                serviceHeader.Children.Add(new TextBlock { Text = "▣", FontSize = 11, Foreground = Brush("#F0883E"),
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                 serviceHeader.Children.Add(new TextBlock { Text = group.Key, FontSize = 12, FontWeight = FontWeight.SemiBold,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                 var serviceNode = new TreeViewItem { Header = serviceHeader, IsExpanded = false };
@@ -210,12 +267,12 @@ public partial class MainWindow : Window
                 fileNode.Items.Add(serviceNode);
             }
             if (document.Methods.Count == 0)
-                fileNode.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "Сервисы не найдены", FontSize = 11, Foreground = Brush("#6E7681") }, IsExpanded = false });
+                fileNode.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No services found", FontSize = 11, Foreground = Brush("#6E7681") }, IsExpanded = false });
 
             ServiceTree.Items.Add(fileNode);
         }
         if (_documents.Count == 0)
-            ServiceTree.Items.Add(new TextBlock { Text = "Загрузите .proto файл, чтобы начать", FontSize = 11, Foreground = Brush("#6E7681"), Margin = new Avalonia.Thickness(5, 8) });
+            ServiceTree.Items.Add(new TextBlock { Text = "Load a .proto file to get started", FontSize = 11, Foreground = Brush("#6E7681"), Margin = new Avalonia.Thickness(5, 8) });
     }
 
     private void RenderMetadataRows()
@@ -225,14 +282,14 @@ public partial class MainWindow : Window
         foreach (var item in _metadata)
         {
             var row = new Grid { ColumnDefinitions = new Avalonia.Controls.ColumnDefinitions("1.1*,2*,Auto"), ColumnSpacing = 8 };
-            var keyBox = new TextBox { Text = item.Key, Watermark = "key (например authorization)" };
+            var keyBox = new TextBox { Text = item.Key, Watermark = "key (e.g. authorization)" };
             var valueBox = new TextBox { Text = item.Value, Watermark = "value" };
             Grid.SetColumn(valueBox, 1);
             keyBox.TextChanged += (_, _) => { item.Key = keyBox.Text ?? ""; ScheduleStateSave(); };
             valueBox.TextChanged += (_, _) => { item.Value = valueBox.Text ?? ""; ScheduleStateSave(); };
             var remove = new Button { Content = "×", Padding = new Avalonia.Thickness(9, 5), Foreground = Brush("#F85149"),
                 Background = Brush("#161B22"), BorderThickness = new Avalonia.Thickness(0) };
-            ToolTip.SetTip(remove, "Удалить metadata");
+            ToolTip.SetTip(remove, "Remove metadata");
             Grid.SetColumn(remove, 2);
             remove.Click += (_, _) => { _metadata.Remove(item); RenderMetadataRows(); ScheduleStateSave(); };
             row.Children.Add(keyBox);
@@ -259,15 +316,15 @@ public partial class MainWindow : Window
         {
             _selectedDocument = null;
             _selectedMethod = null;
-            MethodTitle.Text = "Выберите метод";
-            MethodSubtitle.Text = "Загрузите .proto файл, чтобы увидеть доступные сервисы";
+            MethodTitle.Text = "Select a method";
+            MethodSubtitle.Text = "Load a .proto file to browse its services and methods";
             RequestEditor.Text = "";
             ResponseEditor.Text = "";
-            ResponseHint.Text = "· результат вызова появится здесь";
+            ResponseHint.Text = "· response will appear here";
         }
         RenderProtoTree();
         await SaveStateAsync();
-        SetStatus($"Удалён {document.Name}", "#8B949E");
+        SetStatus($"Removed {document.Name}", "#8B949E");
     }
 
     private void Method_Click(object? sender, RoutedEventArgs e)
@@ -279,82 +336,85 @@ public partial class MainWindow : Window
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
         RequestEditor.Text = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
         ResponseEditor.Text = "";
-        ResponseHint.Text = "· результат вызова появится здесь";
-        SetStatus($"Модель запроса сгенерирована · {bound.Method.Input}", "#3FB950");
+        ResponseHint.Text = "· response will appear here";
+        SetStatus($"Request model generated · {bound.Method.Input}", "#3FB950");
     }
 
-    private object? CreateMock(ProtoDocument document, string type, HashSet<string> path)
+    private object? CreateMock(ProtoDocument document, string type, HashSet<string> path, int variant = 0)
     {
         type = type.TrimStart('.');
         if (type.EndsWith("Timestamp", StringComparison.Ordinal))
-            return new Dictionary<string, object?> { ["seconds"] = 1, ["nanos"] = 0 };
+            return new Dictionary<string, object?> { ["seconds"] = variant == 0 ? 1 : variant, ["nanos"] = 0 };
         type = type.Split('.').Last();
         if (path.Contains(type)) return new Dictionary<string, object?>();
-        if (!document.Messages.TryGetValue(type, out var message)) return MockScalar(type);
+        if (!document.Messages.TryGetValue(type, out var message)) return MockScalar(type, variant);
         path.Add(type);
         var result = new Dictionary<string, object?>();
         foreach (var field in message.Fields)
             result[field.Name] = field.Repeated
-                ? new[] { CreateMock(document, field.Type, path), CreateMock(document, field.Type, path) }
-                : CreateMock(document, field.Type, path);
+                ? new[] { CreateMock(document, field.Type, path, 1), CreateMock(document, field.Type, path, 2) }
+                : CreateMock(document, field.Type, path, variant);
         path.Remove(type);
         return result;
     }
 
-    private static object MockScalar(string type) => type switch
+    private static object MockScalar(string type, int variant) => type switch
     {
-        "string" => "example", "bool" => true, "bytes" => "AQID", "double" or "float" => 1.5,
-        "int32" or "sint32" or "sfixed32" or "uint32" or "fixed32" => 1,
-        "int64" or "sint64" or "sfixed64" or "uint64" or "fixed64" => 1,
+        "string" => variant == 0 ? "example" : $"example{variant}",
+        "bool" => variant != 2,
+        "bytes" => variant == 2 ? "BAUG" : "AQID",
+        "double" or "float" => variant == 0 ? 1.5 : variant + 0.5,
+        "int32" or "sint32" or "sfixed32" or "uint32" or "fixed32" => variant == 0 ? 1 : variant,
+        "int64" or "sint64" or "sfixed64" or "uint64" or "fixed64" => variant == 0 ? 1 : variant,
         _ => "example"
     };
 
     private async void Call_Click(object? sender, RoutedEventArgs e)
     {
-        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Сначала выберите метод из списка", "#D29922"); return; }
+        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Select a method first", "#D29922"); return; }
         if (_selectedMethod.ClientStreaming || _selectedMethod.ServerStreaming)
         {
-            SetStatus("Пока поддерживаются только unary методы (без stream)", "#D29922");
+            SetStatus("Only unary methods are supported right now (no streaming)", "#D29922");
             return;
         }
 
         CallButton.IsEnabled = false;
-        CallButton.Content = new StackPanel
+        var progressRing = new CircularProgressIndicator { Width = 18, Height = 18, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+        var busyContent = new StackPanel
         {
             Orientation = Avalonia.Layout.Orientation.Horizontal,
             Spacing = 8,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-            Children =
-            {
-                new ProgressBar { IsIndeterminate = true, Width = 28, Height = 5, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center },
-                new TextBlock { Text = "Отправка…", FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center }
-            }
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
         };
+        busyContent.Children.Add(progressRing);
+        busyContent.Children.Add(new TextBlock { Text = "Sending...", FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+        CallButton.Content = busyContent;
         ResponseEditor.Text = "";
-        ResponseHint.Text = "· выполняется запрос";
-        SetStatus($"Вызов {_selectedMethod.Service}/{_selectedMethod.Name}…", "#D29922");
+        ResponseHint.Text = "· request in progress";
+        SetStatus($"Calling {_selectedMethod.Service}/{_selectedMethod.Name}…", "#D29922");
         try
         {
             using var json = JsonDocument.Parse(RequestEditor.Text ?? "{}");
             var messages = _selectedDocument.Messages;
-            if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Не найдена модель запроса {_selectedMethod.Input}.");
-            if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Не найдена модель ответа {_selectedMethod.Output}.");
+            if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
+            if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
             var payload = GrpcWireCodec.Encode(json.RootElement, input, messages);
             var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
                 .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-            var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, metadata);
+            var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, metadata, _serverCertificate?.DataBase64);
             ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
             ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
-            SetStatus($"Ответ получен · {_selectedMethod.Service}/{_selectedMethod.Name}", "#3FB950");
+            SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "#3FB950");
         }
         catch (Exception ex)
         {
             ResponseEditor.Text = ex.Message;
-            ResponseHint.Text = "· ошибка вызова";
-            SetStatus(ex is HttpRequestException ? $"Не удалось подключиться: {ex.Message}" : ex.Message, "#F85149");
+            ResponseHint.Text = "· call failed";
+            SetStatus(ex is HttpRequestException ? $"Connection failed: {ex.Message}" : ex.Message, "#F85149");
         }
         finally
         {
+            progressRing.Stop();
             CallButton.Content = _callButtonDefaultContent;
             CallButton.IsEnabled = true;
         }
@@ -380,7 +440,7 @@ public partial class MainWindow : Window
             await SaveStateAsync(cancellationToken);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { SetStatus($"Не удалось сохранить адрес: {ex.Message}", "#F85149"); }
+        catch (Exception ex) { SetStatus($"Could not save server address: {ex.Message}", "#F85149"); }
     }
 
     private async Task SaveStateAsync(CancellationToken cancellationToken = default)
@@ -394,7 +454,8 @@ public partial class MainWindow : Window
             {
                 Address = AddressBox.Text ?? "localhost:50051",
                 Protos = _documents.Select(x => new SavedProto { Name = x.Name, SourcePath = x.SourcePath, Content = x.Content }).ToList(),
-                Metadata = _metadata.ToList()
+                Metadata = _metadata.ToList(),
+                ServerCertificate = _serverCertificate
             };
             var temporaryPath = _statePath + ".tmp";
             await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(state, StateJsonOptions), cancellationToken);
@@ -415,6 +476,7 @@ public partial class MainWindow : Window
         public string Address { get; set; } = "localhost:50051";
         public List<SavedProto> Protos { get; set; } = [];
         public List<MetadataEntry> Metadata { get; set; } = [];
+        public SavedCertificate? ServerCertificate { get; set; }
     }
     private sealed class SavedProto
     {
@@ -428,6 +490,46 @@ public partial class MainWindow : Window
         public MetadataEntry() { }
         public string Key { get; set; } = "";
         public string Value { get; set; } = "";
+    }
+    private sealed class CircularProgressIndicator : Control
+    {
+        private readonly DispatcherTimer _timer;
+        private int _phase;
+
+        public CircularProgressIndicator()
+        {
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
+            _timer.Tick += (_, _) => { _phase = (_phase + 1) % 12; InvalidateVisual(); };
+            _timer.Start();
+        }
+
+        public override void Render(DrawingContext context)
+        {
+            base.Render(context);
+            var size = Math.Min(Bounds.Width, Bounds.Height);
+            var centerX = Bounds.Width / 2;
+            var centerY = Bounds.Height / 2;
+            var radius = size * 0.35;
+            var dotRadius = size * 0.075;
+            for (var i = 0; i < 12; i++)
+            {
+                var angle = (i * 30 - _phase * 30 - 90) * Math.PI / 180;
+                var x = centerX + Math.Cos(angle) * radius;
+                var y = centerY + Math.Sin(angle) * radius;
+                var tail = (i - _phase + 12) % 12;
+                var alpha = (byte)(255 - tail * 17);
+                var brush = new SolidColorBrush(Color.FromArgb(alpha, 255, 255, 255));
+                context.DrawEllipse(brush, null, new Avalonia.Rect(x - dotRadius, y - dotRadius, dotRadius * 2, dotRadius * 2));
+            }
+        }
+
+        public void Stop() => _timer.Stop();
+    }
+    private sealed class SavedCertificate
+    {
+        public SavedCertificate() { }
+        public string Name { get; set; } = "";
+        public string DataBase64 { get; set; } = "";
     }
 
     private const string SampleProto = """
@@ -444,5 +546,4 @@ public partial class MainWindow : Window
         }
         """;
 
-    private const string ServiceIconGeometry = "M5,0 H11 V3 H5 Z M7,3 H9 V6 H7 Z M0,5 H3 V11 H0 Z M3,7 H6 V9 H3 Z M6,5 H10 V11 H6 Z M10,7 H13 V9 H10 Z M13,5 H16 V11 H13 Z M7,10 H9 V13 H7 Z M5,13 H11 V16 H5 Z";
 }

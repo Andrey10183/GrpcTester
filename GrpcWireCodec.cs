@@ -9,14 +9,14 @@ internal static class GrpcWireCodec
 {
     public static byte[] Encode(JsonElement json, ProtoMessage message, IReadOnlyDictionary<string, ProtoMessage> messages)
     {
-        if (json.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Корень JSON-запроса должен быть объектом.");
+        if (json.ValueKind != JsonValueKind.Object) throw new InvalidDataException("The JSON request root must be an object.");
         using var output = new MemoryStream();
         foreach (var field in message.Fields)
         {
             if (!TryProperty(json, field.Name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
             if (field.Repeated)
             {
-                if (value.ValueKind != JsonValueKind.Array) throw new InvalidDataException($"Поле '{field.Name}' должно быть массивом.");
+                if (value.ValueKind != JsonValueKind.Array) throw new InvalidDataException($"Field '{field.Name}' must be an array.");
                 foreach (var item in value.EnumerateArray()) WriteField(output, field, item, messages);
             }
             else WriteField(output, field, value, messages);
@@ -34,7 +34,7 @@ internal static class GrpcWireCodec
             var tag = ReadVarint(data, ref offset);
             var number = (int)(tag >> 3);
             var wireType = (int)(tag & 7);
-            if (number == 0) throw new InvalidDataException("Некорректное protobuf поле (field number 0).");
+            if (number == 0) throw new InvalidDataException("Invalid protobuf field number 0.");
             var field = message.Fields.FirstOrDefault(x => x.Number == number);
             if (field is null) { SkipField(data, ref offset, wireType); continue; }
             var value = ReadValue(data, ref offset, field.Type, wireType, messages);
@@ -68,7 +68,7 @@ internal static class GrpcWireCodec
             case "fixed32": case "sfixed32": WriteFixed32(output, unchecked((int)value.GetUInt32())); break;
             case "fixed64": case "sfixed64": WriteFixed64(output, unchecked((long)value.GetUInt64())); break;
             default:
-                if (!messages.TryGetValue(type, out var nested)) throw new InvalidDataException($"Неизвестный тип protobuf: {field.Type}");
+                if (!messages.TryGetValue(type, out var nested)) throw new InvalidDataException($"Unknown protobuf type: {field.Type}");
                 WriteLengthDelimited(output, Encode(value, nested, messages)); break;
         }
     }
@@ -83,7 +83,7 @@ internal static class GrpcWireCodec
             while (packedOffset < packedData.Length) values.Add(ReadScalar(packedData, ref packedOffset, type, WireType(type)));
             return values;
         }
-        if (wireType != WireType(type)) throw new InvalidDataException($"Protobuf wire type не совпадает с типом '{rawType}'.");
+        if (wireType != WireType(type)) throw new InvalidDataException($"Protobuf wire type does not match field type '{rawType}'.");
         return ReadScalar(data, ref offset, type, wireType, messages);
     }
 
@@ -151,7 +151,7 @@ internal static class GrpcWireCodec
     {
         ulong value = 0; var shift = 0;
         while (offset < data.Length && shift < 70) { var b = data[offset++]; value |= (ulong)(b & 0x7f) << shift; if ((b & 0x80) == 0) return value; shift += 7; }
-        throw new InvalidDataException("Некорректное protobuf varint.");
+        throw new InvalidDataException("Invalid protobuf varint.");
     }
     private static void WriteFixed32(Stream output, int value) { Span<byte> bytes = stackalloc byte[4]; BinaryPrimitives.WriteInt32LittleEndian(bytes, value); output.Write(bytes); }
     private static void WriteFixed64(Stream output, long value) { Span<byte> bytes = stackalloc byte[8]; BinaryPrimitives.WriteInt64LittleEndian(bytes, value); output.Write(bytes); }
@@ -160,7 +160,7 @@ internal static class GrpcWireCodec
     private static ulong ReadUInt64(ReadOnlySpan<byte> data, ref int offset) { Ensure(data, offset, 8); var v = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]); offset += 8; return v; }
     private static long ReadInt64(ReadOnlySpan<byte> data, ref int offset) { Ensure(data, offset, 8); var v = BinaryPrimitives.ReadInt64LittleEndian(data[offset..]); offset += 8; return v; }
     private static byte[] ReadLengthDelimited(ReadOnlySpan<byte> data, ref int offset) { var length = checked((int)ReadVarint(data, ref offset)); Ensure(data, offset, length); var bytes = data.Slice(offset, length).ToArray(); offset += length; return bytes; }
-    private static void Ensure(ReadOnlySpan<byte> data, int offset, int length) { if (length < 0 || offset > data.Length - length) throw new InvalidDataException("Обрезано protobuf сообщение."); }
+    private static void Ensure(ReadOnlySpan<byte> data, int offset, int length) { if (length < 0 || offset > data.Length - length) throw new InvalidDataException("The protobuf message is truncated."); }
     private static void SkipField(ReadOnlySpan<byte> data, ref int offset, int wireType)
     {
         switch (wireType) { case 0: _ = ReadVarint(data, ref offset); break; case 1: Ensure(data, offset, 8); offset += 8; break; case 2: _ = ReadLengthDelimited(data, ref offset); break; case 5: Ensure(data, offset, 4); offset += 4; break; default: throw new InvalidDataException($"Unsupported protobuf wire type {wireType}."); }
