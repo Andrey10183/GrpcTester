@@ -17,7 +17,8 @@ internal static class GrpcTransport
     };
 
     public static async Task<GrpcCallResult> CallAsync(string address, string package, ServiceMethod method, byte[] protobufRequest,
-        ProtoMessage responseMessage, IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyList<GrpcMetadata> metadata,
+        ProtoMessage responseMessage, IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums,
+        IReadOnlyList<GrpcMetadata> metadata,
         string? trustedCertificateBase64 = null, CancellationToken cancellationToken = default)
     {
         var uri = BuildUri(address, package, method);
@@ -71,7 +72,7 @@ internal static class GrpcTransport
             throw new GrpcCallException("The server did not return gRPC trailers (grpc-status). Check that the address points to a gRPC endpoint.");
 
         var protobufResponse = Unframe(body);
-        var decoded = GrpcWireCodec.Decode(protobufResponse, responseMessage, messages);
+        var decoded = GrpcWireCodec.Decode(protobufResponse, responseMessage, messages, enums);
         return new GrpcCallResult(decoded, uri, status ?? "0");
     }
 
@@ -123,6 +124,6 @@ internal static class GrpcTransport
     }
 }
 
-internal sealed record GrpcCallResult(object Response, Uri Endpoint, string Status);
+internal sealed record GrpcCallResult(object? Response, Uri Endpoint, string Status);
 internal sealed class GrpcCallException(string message) : Exception(message);
 internal sealed record GrpcMetadata(string Key, string Value);

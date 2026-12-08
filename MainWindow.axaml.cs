@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -201,15 +202,54 @@ public partial class MainWindow : Window
         var cleaned = Regex.Replace(content, @"//.*?$|/\*[\s\S]*?\*/", "", RegexOptions.Multiline);
         var package = Regex.Match(cleaned, @"\bpackage\s+([\w.]+)\s*;").Groups[1].Value;
         var messages = new Dictionary<string, ProtoMessage>(StringComparer.Ordinal);
+        var enums = new Dictionary<string, ProtoEnum>(StringComparer.Ordinal);
 
-        foreach (Match match in Regex.Matches(cleaned, @"message\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
+        foreach (Match enumMatch in Regex.Matches(cleaned, @"enum\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
+        {
+            var values = new Dictionary<int, string>();
+            foreach (Match value in Regex.Matches(enumMatch.Groups[2].Value, @"(\w+)\s*=\s*(-?\d+)\s*;"))
+                values[int.Parse(value.Groups[2].Value)] = value.Groups[1].Value;
+            enums[enumMatch.Groups[1].Value] = new ProtoEnum(enumMatch.Groups[1].Value, values);
+        }
+
+        foreach (var (messageName, messageBody) in ExtractProtoBlocks(cleaned, "message"))
         {
             var fields = new List<ProtoField>();
-            foreach (Match field in Regex.Matches(match.Groups[2].Value, @"(?:(repeated|optional)\s+)?([\w.]+)\s+(\w+)\s*=\s*(\d+)"))
-                fields.Add(new(int.Parse(field.Groups[4].Value), field.Groups[3].Value, field.Groups[2].Value, field.Groups[1].Value == "repeated"));
-            messages[match.Groups[1].Value] = new ProtoMessage(match.Groups[1].Value, fields);
+            foreach (Match map in Regex.Matches(messageBody, @"map\s*<\s*([\w.]+)\s*,\s*([\w.]+)\s*>\s*(\w+)\s*=\s*(\d+)\s*;"))
+                fields.Add(new(int.Parse(map.Groups[4].Value), map.Groups[3].Value, map.Groups[2].Value, false,
+                    MapKeyType: map.Groups[1].Value));
+
+            var oneofByField = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (Match group in Regex.Matches(messageBody, @"oneof\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
+                foreach (Match field in Regex.Matches(group.Groups[2].Value, @"(?:(repeated|optional)\s+)?([\w.]+)\s+(\w+)\s*=\s*(\d+)"))
+                    oneofByField[field.Groups[3].Value] = group.Groups[1].Value;
+
+            var bodyWithoutMaps = Regex.Replace(messageBody, @"map\s*<\s*[\w.]+\s*,\s*[\w.]+\s*>\s*\w+\s*=\s*\d+\s*;", "");
+            var bodyWithoutOneofBraces = Regex.Replace(bodyWithoutMaps, @"oneof\s+\w+\s*\{([^{}]*)\}", "$1", RegexOptions.Singleline);
+            foreach (Match field in Regex.Matches(bodyWithoutOneofBraces, @"(?:(repeated|optional)\s+)?([\w.]+)\s+(\w+)\s*=\s*(\d+)"))
+                fields.Add(new(int.Parse(field.Groups[4].Value), field.Groups[3].Value, field.Groups[2].Value,
+                    field.Groups[1].Value == "repeated", oneofByField.GetValueOrDefault(field.Groups[3].Value),
+                    field.Groups[1].Value == "optional"));
+            fields.Sort((left, right) => left.Number.CompareTo(right.Number));
+            messages[messageName] = new ProtoMessage(messageName, fields);
         }
         messages["Timestamp"] = new ProtoMessage("Timestamp", [new(1, "seconds", "int64", false), new(2, "nanos", "int32", false)]);
+        messages.TryAdd("Duration", new ProtoMessage("Duration", [new(1, "seconds", "int64", false), new(2, "nanos", "int32", false)]));
+        messages.TryAdd("Any", new ProtoMessage("Any", [new(1, "type_url", "string", false), new(2, "value", "bytes", false)]));
+        messages.TryAdd("Struct", new ProtoMessage("Struct", [new(1, "fields", "Value", false, MapKeyType: "string")]));
+        messages.TryAdd("Value", new ProtoMessage("Value", [
+            new(1, "null_value", "NullValue", false, "kind"), new(2, "number_value", "double", false, "kind"),
+            new(3, "string_value", "string", false, "kind"), new(4, "bool_value", "bool", false, "kind"),
+            new(5, "struct_value", "Struct", false, "kind"), new(6, "list_value", "ListValue", false, "kind")]));
+        messages.TryAdd("ListValue", new ProtoMessage("ListValue", [new(1, "values", "Value", true)]));
+        foreach (var (wrapperName, wrapperType) in new Dictionary<string, string>
+        {
+            ["DoubleValue"] = "double", ["FloatValue"] = "float", ["Int64Value"] = "int64",
+            ["UInt64Value"] = "uint64", ["Int32Value"] = "int32", ["UInt32Value"] = "uint32",
+            ["BoolValue"] = "bool", ["StringValue"] = "string", ["BytesValue"] = "bytes"
+        })
+            messages.TryAdd(wrapperName, new ProtoMessage(wrapperName, [new(1, "value", wrapperType, false)]));
+        enums.TryAdd("NullValue", new ProtoEnum("NullValue", new Dictionary<int, string> { [0] = "NULL_VALUE" }));
 
         var methods = new List<ServiceMethod>();
         foreach (Match serviceMatch in Regex.Matches(cleaned, @"service\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
@@ -222,7 +262,29 @@ public partial class MainWindow : Window
                     method.Groups[5].Value.Split('.').Last(), method.Groups[2].Success, method.Groups[4].Success));
             }
         }
-        return new ProtoDocument(name, sourcePath, content, package, messages, methods);
+        return new ProtoDocument(name, sourcePath, content, package, messages, enums, methods);
+    }
+
+    private static IEnumerable<(string Name, string Body)> ExtractProtoBlocks(string source, string keyword)
+    {
+        var declaration = new Regex($@"\b{Regex.Escape(keyword)}\s+(\w+)\s*\{{", RegexOptions.Singleline);
+        var searchFrom = 0;
+        while (searchFrom < source.Length)
+        {
+            var match = declaration.Match(source, searchFrom);
+            if (!match.Success) yield break;
+            var openingBrace = match.Index + match.Length - 1;
+            var depth = 1;
+            var cursor = openingBrace + 1;
+            for (; cursor < source.Length && depth > 0; cursor++)
+            {
+                if (source[cursor] == '{') depth++;
+                else if (source[cursor] == '}') depth--;
+            }
+            if (depth != 0) yield break;
+            yield return (match.Groups[1].Value, source[(openingBrace + 1)..(cursor - 1)]);
+            searchFrom = cursor;
+        }
     }
 
     private void RenderProtoTree()
@@ -335,6 +397,13 @@ public partial class MainWindow : Window
         MethodTitle.Text = bound.Method.Name;
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
         RequestEditor.Text = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
+        RequestHint.Text = bound.Document.Messages.TryGetValue(bound.Method.Input, out var inputMessage)
+            ? string.Join(" · ", new[]
+            {
+                inputMessage.Fields.Any(x => x.OneofGroup is not null) ? "all oneof options are generated; the last populated option is sent" : null,
+                inputMessage.Fields.Any(x => x.Optional) ? "remove an optional field to leave it unset" : null
+            }.Where(x => x is not null)) is { Length: > 0 } hint ? $"· {hint}" : "· edit values before sending"
+            : "· edit values before sending";
         ResponseEditor.Text = "";
         ResponseHint.Text = "· response will appear here";
         SetStatus($"Request model generated · {bound.Method.Input}", "#3FB950");
@@ -346,17 +415,70 @@ public partial class MainWindow : Window
         if (type.EndsWith("Timestamp", StringComparison.Ordinal))
             return new Dictionary<string, object?> { ["seconds"] = variant == 0 ? 1 : variant, ["nanos"] = 0 };
         type = type.Split('.').Last();
+        if (type == "Duration") return variant == 2 ? "2.5s" : "1.25s";
+        if (type == "Any")
+        {
+            var payloadType = document.Messages.ContainsKey("AnyPayload") ? "AnyPayload" : "StringValue";
+            var payload = payloadType == "AnyPayload"
+                ? (Dictionary<string, object?>)CreateMock(document, payloadType, path, variant)!
+                : new Dictionary<string, object?> { ["value"] = "example" };
+            var packagePrefix = payloadType == "AnyPayload" && !string.IsNullOrEmpty(document.Package) ? document.Package + "." :
+                payloadType == "AnyPayload" ? "" : "google.protobuf.";
+            var any = new Dictionary<string, object?> { ["@type"] = $"type.googleapis.com/{packagePrefix}{payloadType}" };
+            if (payloadType == "StringValue") any["value"] = payload["value"];
+            else foreach (var item in payload) any[item.Key] = item.Value;
+            return any;
+        }
+        if (type == "Struct") return new Dictionary<string, object?>
+        {
+            ["message"] = variant == 2 ? "example2" : "example1",
+            ["enabled"] = true,
+            ["items"] = new object?[] { "first", 2 }
+        };
+        if (type == "Value") return "example";
+        if (type == "ListValue") return new object?[] { "example1", 2, true };
+        if (GrpcWireCodec.TryGetWrapperValueType(type, out var wrapperValueType))
+        {
+            var mock = MockScalar(wrapperValueType, variant);
+            return wrapperValueType is "int64" or "uint64" ? Convert.ToString(mock, CultureInfo.InvariantCulture)! : mock;
+        }
+        if (document.Enums.TryGetValue(type, out var protoEnum))
+        {
+            var values = protoEnum.Values.OrderBy(x => x.Key).Where(x => x.Key != 0).ToArray();
+            if (values.Length == 0) values = protoEnum.Values.OrderBy(x => x.Key).ToArray();
+            if (values.Length == 0) return 0;
+            var index = variant <= 0 ? 0 : Math.Min(variant - 1, values.Length - 1);
+            return values[index].Value;
+        }
         if (path.Contains(type)) return new Dictionary<string, object?>();
         if (!document.Messages.TryGetValue(type, out var message)) return MockScalar(type, variant);
         path.Add(type);
         var result = new Dictionary<string, object?>();
         foreach (var field in message.Fields)
-            result[field.Name] = field.Repeated
+        {
+            result[field.Name] = field.MapKeyType is { } mapKeyType
+                ? new Dictionary<string, object?>
+                {
+                    [MockMapKey(mapKeyType, 1)] = CreateMock(document, field.Type, path, 1),
+                    [MockMapKey(mapKeyType, 2)] = CreateMock(document, field.Type, path, 2)
+                }
+                : field.Repeated
                 ? new[] { CreateMock(document, field.Type, path, 1), CreateMock(document, field.Type, path, 2) }
-                : CreateMock(document, field.Type, path, variant);
+                : field.Name is "request_id" or "correlation_id"
+                    ? Guid.NewGuid().ToString()
+                    : CreateMock(document, field.Type, path, variant);
+        }
         path.Remove(type);
         return result;
     }
+
+    private static string MockMapKey(string keyType, int variant) => keyType.Split('.').Last() switch
+    {
+        "bool" => variant == 1 ? "true" : "false",
+        "int32" or "sint32" or "sfixed32" or "uint32" or "fixed32" or
+        "int64" or "sint64" or "sfixed64" or "uint64" or "fixed64" => variant.ToString(),
+        _ => $"key{variant}"
+    };
 
     private static object MockScalar(string type, int variant) => type switch
     {
@@ -398,10 +520,10 @@ public partial class MainWindow : Window
             var messages = _selectedDocument.Messages;
             if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
             if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
-            var payload = GrpcWireCodec.Encode(json.RootElement, input, messages);
+            var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, _selectedDocument.Enums);
             var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
                 .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-            var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, metadata, _serverCertificate?.DataBase64);
+            var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, _serverCertificate?.DataBase64);
             ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
             ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
             SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "#3FB950");
@@ -468,7 +590,7 @@ public partial class MainWindow : Window
     private static IBrush Brush(string color) => new SolidColorBrush(Color.Parse(color));
 
     private sealed record ProtoDocument(string Name, string? SourcePath, string Content, string Package,
-        Dictionary<string, ProtoMessage> Messages, List<ServiceMethod> Methods);
+        Dictionary<string, ProtoMessage> Messages, Dictionary<string, ProtoEnum> Enums, List<ServiceMethod> Methods);
     private sealed record BoundMethod(ProtoDocument Document, ServiceMethod Method);
     private sealed class AppState
     {

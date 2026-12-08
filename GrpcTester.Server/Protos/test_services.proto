@@ -4,6 +4,10 @@ option csharp_namespace = "GrpcTester.Server";
 package grpc_tester;
 
 import "google/protobuf/timestamp.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/wrappers.proto";
 
 message EchoRequest { string text = 1; string correlation_id = 2; }
 message EchoResponse { string text = 1; string correlation_id = 2; int32 length = 3; }
@@ -28,6 +32,89 @@ message SearchAccountsResponse { repeated Account accounts = 1; int32 matched = 
 message UpdateAccountRequest { string id = 1; string display_name = 2; string email = 3; bool active = 4; }
 message UpdateAccountResponse { Account account = 1; bool updated = 2; string message = 3; }
 
+enum ServiceStatus {
+  SERVICE_STATUS_UNSPECIFIED = 0;
+  SERVICE_STATUS_READY = 1;
+  SERVICE_STATUS_BUSY = 2;
+  SERVICE_STATUS_FAILED = 3;
+}
+message GetServiceStatusRequest { string service_name = 1; }
+message GetServiceStatusResponse { ServiceStatus status = 1; string message = 2; }
+
+message ChoiceDetails { string title = 1; repeated string labels = 2; }
+message ChoiceDetailsResponse { string title = 1; repeated string labels = 2; }
+message SubmitChoiceRequest {
+  string request_id = 1;
+  oneof content {
+    string text = 2;
+    int64 number = 3;
+    ChoiceDetails details = 4;
+  }
+}
+
+message PresenceMapRequest {
+  optional string nickname = 1;
+  optional int32 retry_count = 2;
+  map<string, string> labels = 3;
+  map<int32, int64> counters = 4;
+  map<string, ChoiceDetails> details_by_name = 5;
+  map<string, ServiceStatus> statuses = 6;
+}
+message PresenceMapResponse {
+  bool nickname_was_set = 1;
+  bool retry_count_was_set = 2;
+  optional string nickname = 3;
+  optional int32 retry_count = 4;
+  map<string, string> labels = 5;
+  map<int32, int64> counters = 6;
+  map<string, ChoiceDetails> details_by_name = 7;
+  map<string, ServiceStatus> statuses = 8;
+}
+message SubmitChoiceResponse {
+  string request_id = 1;
+  oneof result {
+    string text_result = 2;
+    int64 number_result = 3;
+    ChoiceDetailsResponse details_result = 4;
+  }
+}
+
+message AnyPayload {
+  string source = 1;
+  int32 code = 2;
+  repeated string tags = 3;
+}
+message WellKnownTypesRequest {
+  google.protobuf.Duration timeout = 1;
+  google.protobuf.Any payload = 2;
+  google.protobuf.Struct metadata = 3;
+  google.protobuf.Value dynamic_value = 4;
+  google.protobuf.DoubleValue ratio = 5;
+  google.protobuf.FloatValue float_ratio = 6;
+  google.protobuf.Int64Value large_count = 7;
+  google.protobuf.UInt64Value unsigned_large_count = 8;
+  google.protobuf.Int32Value signed_count = 9;
+  google.protobuf.UInt32Value unsigned_count = 10;
+  google.protobuf.BoolValue active = 11;
+  google.protobuf.StringValue note = 12;
+  google.protobuf.BytesValue data = 13;
+}
+message WellKnownTypesResponse {
+  google.protobuf.Duration timeout = 1;
+  google.protobuf.Any payload = 2;
+  google.protobuf.Struct metadata = 3;
+  google.protobuf.Value dynamic_value = 4;
+  google.protobuf.DoubleValue ratio = 5;
+  google.protobuf.FloatValue float_ratio = 6;
+  google.protobuf.Int64Value large_count = 7;
+  google.protobuf.UInt64Value unsigned_large_count = 8;
+  google.protobuf.Int32Value signed_count = 9;
+  google.protobuf.UInt32Value unsigned_count = 10;
+  google.protobuf.BoolValue active = 11;
+  google.protobuf.StringValue note = 12;
+  google.protobuf.BytesValue data = 13;
+}
+
 service UtilityService {
   rpc Echo(EchoRequest) returns (EchoResponse);
   rpc GetTime(TimeRequest) returns (TimeResponse);
@@ -44,4 +131,20 @@ service AccountService {
   rpc GetAccount(GetAccountRequest) returns (GetAccountResponse);
   rpc SearchAccounts(SearchAccountsRequest) returns (SearchAccountsResponse);
   rpc UpdateAccount(UpdateAccountRequest) returns (UpdateAccountResponse);
+}
+
+service EnumService {
+  rpc GetServiceStatus(GetServiceStatusRequest) returns (GetServiceStatusResponse);
+}
+
+service ChoiceService {
+  rpc SubmitChoice(SubmitChoiceRequest) returns (SubmitChoiceResponse);
+}
+
+service PresenceMapService {
+  rpc Inspect(PresenceMapRequest) returns (PresenceMapResponse);
+}
+
+service WellKnownTypesService {
+  rpc Echo(WellKnownTypesRequest) returns (WellKnownTypesResponse);
 }

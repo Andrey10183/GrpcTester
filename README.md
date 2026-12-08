@@ -20,7 +20,15 @@ dotnet run --project GrpcTester.Server
 
 ## Границы концепта
 
-Клиент выполняет unary gRPC-вызовы по HTTP/2 без TLS или с TLS, сериализует редактируемый JSON в protobuf wire format и показывает JSON-ответ либо gRPC ошибку. Для текущего концепта поддерживаются scalar-поля proto3, repeated-поля, вложенные message и `google.protobuf.Timestamp`. Streaming RPC, enum, map и `oneof` пока не поддерживаются.
+Клиент выполняет unary gRPC-вызовы по HTTP/2 без TLS или с TLS, сериализует редактируемый JSON в protobuf wire format и показывает JSON-ответ либо gRPC ошибку. Поддерживаются scalar-поля proto3, repeated-поля, вложенные message, `google.protobuf.Timestamp`, enum, `oneof`, `map` и proto3 `optional`. Для optional-поля присутствие JSON-свойства означает, что оно задано, даже если его значение равно `0`, `false` или пустой строке; удалите поле из JSON, чтобы оставить его неустановленным. Mock-модель содержит все варианты `oneof`; если заполнено несколько, отправляется последний вариант в порядке объявления в `.proto`.
+
+Для проверки enum добавлен `EnumService.GetServiceStatus` в `GrpcTester.Server/Protos/test_services.proto`. Запрос с `service_name` равным `busy` или `failed` возвращает соответствующее значение enum; остальные имена дают `SERVICE_STATUS_READY`.
+
+Для проверки `oneof` добавлен `ChoiceService.SubmitChoice`. Запрос генерирует все поля `text`, `number` и `details`; по умолчанию последним объявлен `details`, поэтому именно эта модель отправляется и возвращается сервером (текст эхо-ответом, число умноженным на 2, либо копию вложенной модели).
+
+Для проверки `map` и proto3 `optional` добавлен `PresenceMapService.Inspect`. В запросе есть optional-поля `nickname` и `retry_count`, карты строк, чисел, enum и вложенных сообщений. Ответ показывает флаги `nickname_was_set` и `retry_count_was_set`, чтобы можно было проверить presence, а также возвращает карты без изменений.
+
+Для Well-Known Types добавлен `WellKnownTypesService.Echo`: он принимает и возвращает `Duration`, `Any`, `Struct`, `Value` и все девять wrapper-типов. В `Any` указывается `@type`; для обычного сообщения его поля располагаются рядом с `@type`, а для WKT используется поле `value` по правилам ProtoJSON.
 
 Загруженные `.proto` файлы сохраняются вместе с их содержимым, а адрес сервера — в `%LOCALAPPDATA%/GrpcTester/settings.json`. При следующем запуске дерево файлов, сервисов и методов восстанавливается. Удаление файла из дерева также сохраняется.
 
