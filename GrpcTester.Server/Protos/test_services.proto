@@ -115,6 +115,40 @@ message WellKnownTypesResponse {
   google.protobuf.BytesValue data = 13;
 }
 
+message ErrorRequest {
+  string status_code = 1;
+  string message = 2;
+}
+message ErrorResponse {
+  string result = 1;
+}
+
+message ServerStreamRequest {
+  string prefix = 1;
+  int32 count = 2;
+}
+message ServerStreamResponse {
+  int32 sequence = 1;
+  string message = 2;
+}
+message ClientStreamRequest {
+  int32 value = 1;
+  string label = 2;
+}
+message ClientStreamResponse {
+  int32 item_count = 1;
+  int64 sum = 2;
+  repeated string labels = 3;
+}
+message DuplexStreamRequest {
+  int32 sequence = 1;
+  string message = 2;
+}
+message DuplexStreamResponse {
+  int32 sequence = 1;
+  string reply = 2;
+}
+
 service UtilityService {
   rpc Echo(EchoRequest) returns (EchoResponse);
   rpc GetTime(TimeRequest) returns (TimeResponse);
@@ -147,4 +181,15 @@ service PresenceMapService {
 
 service WellKnownTypesService {
   rpc Echo(WellKnownTypesRequest) returns (WellKnownTypesResponse);
+}
+
+service ExceptionTestService {
+  rpc RaiseGrpcError(ErrorRequest) returns (ErrorResponse);
+  rpc RaiseUnhandledException(ErrorRequest) returns (ErrorResponse);
+}
+
+service StreamingTestService {
+  rpc Watch(ServerStreamRequest) returns (stream ServerStreamResponse);
+  rpc Upload(stream ClientStreamRequest) returns (ClientStreamResponse);
+  rpc Chat(stream DuplexStreamRequest) returns (stream DuplexStreamResponse);
 }

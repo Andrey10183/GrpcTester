@@ -16,5 +16,7 @@ app.MapGrpcService<EnumService>();
 app.MapGrpcService<ChoiceService>();
 app.MapGrpcService<PresenceMapService>();
 app.MapGrpcService<WellKnownTypesService>();
+app.MapGrpcService<ExceptionTestService>();
+app.MapGrpcService<StreamingTestService>();
 app.MapGet("/", () => "gRPC test server is running. Use a gRPC client on http://localhost:50051.");
 app.Run();

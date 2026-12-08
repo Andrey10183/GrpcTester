@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
+using Grpc.Core;
 
 namespace GrpcTester;
 
@@ -76,7 +77,32 @@ internal static class GrpcTransport
         return new GrpcCallResult(decoded, uri, status ?? "0");
     }
 
-    private static bool ValidateServerCertificate(X509Certificate2? serverCertificate, SslPolicyErrors errors, X509Certificate2 trustedCertificate)
+    internal static Metadata CreateGrpcMetadata(IReadOnlyList<GrpcMetadata> items)
+    {
+        var metadata = new Metadata();
+        foreach (var item in items)
+        {
+            var key = item.Key.Trim().ToLowerInvariant();
+            if (!Regex.IsMatch(key, "^[a-z0-9._-]+$"))
+                throw new InvalidDataException($"Invalid metadata key '{item.Key}'.");
+            if (ReservedHeaders.Contains(key) || key.StartsWith("grpc-", StringComparison.Ordinal))
+                throw new InvalidDataException($"Metadata key '{key}' is reserved by the gRPC transport.");
+            if (key.EndsWith("-bin", StringComparison.Ordinal))
+            {
+                try { metadata.Add(key, Convert.FromBase64String(item.Value)); }
+                catch (FormatException ex) { throw new InvalidDataException($"Metadata value for '{key}' must be valid Base64.", ex); }
+            }
+            else
+            {
+                if (item.Value.Any(c => c < 0x20 || c > 0x7e))
+                    throw new InvalidDataException($"Metadata value for '{key}' must contain printable ASCII characters only.");
+                metadata.Add(key, item.Value);
+            }
+        }
+        return metadata;
+    }
+
+    internal static bool ValidateServerCertificate(X509Certificate2? serverCertificate, SslPolicyErrors errors, X509Certificate2 trustedCertificate)
     {
         if (serverCertificate is null ||
             errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch) ||
@@ -95,7 +121,14 @@ internal static class GrpcTransport
         return chain.Build(serverCertificate);
     }
 
-    private static Uri BuildUri(string address, string package, ServiceMethod method)
+    internal static Uri BuildUri(string address, string package, ServiceMethod method)
+    {
+        var baseUri = BuildBaseUri(address);
+        var serviceName = string.IsNullOrWhiteSpace(package) ? method.Service : $"{package}.{method.Service}";
+        return new UriBuilder(baseUri) { Path = $"/{serviceName}/{method.Name}", Query = "", Fragment = "" }.Uri;
+    }
+
+    internal static Uri BuildBaseUri(string address)
     {
         address = address.Trim();
         if (string.IsNullOrWhiteSpace(address)) throw new InvalidDataException("Enter a server address, for example localhost:50051.");
@@ -103,8 +136,7 @@ internal static class GrpcTransport
             ? address : "http://" + address;
         if (!Uri.TryCreate(baseUriText, UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("http" or "https"))
             throw new InvalidDataException("Address must be in host:port or http(s)://host:port format.");
-        var serviceName = string.IsNullOrWhiteSpace(package) ? method.Service : $"{package}.{method.Service}";
-        return new UriBuilder(baseUri) { Path = $"/{serviceName}/{method.Name}", Query = "", Fragment = "" }.Uri;
+        return new UriBuilder(baseUri) { Path = "", Query = "", Fragment = "" }.Uri;
     }
 
     private static string? GetHeader(HttpResponseMessage response, string name)

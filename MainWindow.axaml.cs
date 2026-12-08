@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Grpc.Core;
 
 namespace GrpcTester;
 
@@ -17,6 +18,8 @@ public partial class MainWindow : Window
     private static readonly JsonSerializerOptions StateJsonOptions = new() { WriteIndented = true };
     private readonly List<ProtoDocument> _documents = [];
     private readonly List<MetadataEntry> _metadata = [];
+    private readonly List<string> _streamRequests = [];
+    private readonly List<string> _streamResponses = [];
     private readonly string _statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrpcTester", "settings.json");
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private ProtoDocument? _selectedDocument;
@@ -24,6 +27,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _addressSaveCancellation;
     private object? _callButtonDefaultContent;
     private SavedCertificate? _serverCertificate;
+    private int _selectedStreamRequest;
+    private int _selectedStreamResponse;
+    private GrpcDuplexSession? _activeDuplexSession;
 
     public MainWindow()
     {
@@ -34,7 +40,12 @@ public partial class MainWindow : Window
         UpdateCertificateUi();
         RenderMetadataRows();
         AddressBox.TextChanged += AddressBox_TextChanged;
-        Closed += (_, _) => _addressSaveCancellation?.Cancel();
+        StreamRequestEditor.TextChanged += StreamRequestEditor_TextChanged;
+        Closed += (_, _) =>
+        {
+            _addressSaveCancellation?.Cancel();
+            _activeDuplexSession?.Dispose();
+        };
     }
 
     private void SetApplicationIcon()
@@ -396,7 +407,8 @@ public partial class MainWindow : Window
         _selectedMethod = bound.Method;
         MethodTitle.Text = bound.Method.Name;
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
-        RequestEditor.Text = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
+        var mockRequest = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
+        RequestEditor.Text = mockRequest;
         RequestHint.Text = bound.Document.Messages.TryGetValue(bound.Method.Input, out var inputMessage)
             ? string.Join(" · ", new[]
             {
@@ -406,7 +418,174 @@ public partial class MainWindow : Window
             : "· edit values before sending";
         ResponseEditor.Text = "";
         ResponseHint.Text = "· response will appear here";
+        var isStreaming = bound.Method.ClientStreaming || bound.Method.ServerStreaming;
+        UnaryBody.IsVisible = !isStreaming;
+        StreamingBody.IsVisible = isStreaming;
+        var isDuplex = bound.Method.ClientStreaming && bound.Method.ServerStreaming;
+        InteractiveStreamCheckBox.IsVisible = isDuplex;
+        InteractiveStreamCheckBox.IsChecked = isDuplex;
+        SendStreamMessageButton.IsVisible = isDuplex;
+        SendStreamMessageButton.IsEnabled = false;
+        SetStreamingButtonContent(isStreaming ? GetStreamingButtonLabel() : "");
+        _streamRequests.Clear();
+        if (bound.Method.ClientStreaming) _streamRequests.Add(mockRequest);
+        _selectedStreamRequest = 0;
+        StreamRequestEditor.Text = mockRequest;
+        _streamResponses.Clear();
+        _selectedStreamResponse = 0;
+        StreamResponseEditor.Text = "";
+        StreamResponseCount.Text = "0 messages";
+        StreamRequestHint.Text = bound.Method.ClientStreaming
+            ? "Each tab is one message sent to the server"
+            : "One request starts the response stream";
+        StreamModeLabel.Text = bound.Method.ClientStreaming && bound.Method.ServerStreaming
+            ? "Bidirectional"
+            : bound.Method.ClientStreaming ? "Client streaming" : "Server streaming";
+        ToolTip.SetTip(StreamModeLabel, bound.Method.ClientStreaming && bound.Method.ServerStreaming
+            ? "Send messages individually in Interactive mode, or send all tabs as a batch."
+            : bound.Method.ClientStreaming ? "All message tabs are sent as one client stream." : "One request starts a stream of responses.");
+        AddStreamMessageButton.IsVisible = bound.Method.ClientStreaming;
+        RenderStreamRequestTabs();
+        RenderStreamResponseTabs();
         SetStatus($"Request model generated · {bound.Method.Input}", "#3FB950");
+    }
+
+    private void StreamRequestEditor_TextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_selectedMethod?.ClientStreaming == true && _selectedStreamRequest < _streamRequests.Count)
+            _streamRequests[_selectedStreamRequest] = StreamRequestEditor.Text ?? "{}";
+    }
+
+    private void InteractiveStreamMode_Changed(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedMethod is not { ClientStreaming: true, ServerStreaming: true }) return;
+        SendStreamMessageButton.IsVisible = InteractiveStreamCheckBox.IsChecked == true;
+        CallButton.Content = new TextBlock { Text = GetStreamingButtonLabel(), FontWeight = FontWeight.SemiBold };
+    }
+
+    private string GetStreamingButtonLabel() => _activeDuplexSession is not null
+        ? "Finish stream"
+        : _selectedMethod is { ClientStreaming: true, ServerStreaming: true } && InteractiveStreamCheckBox.IsChecked == true
+            ? "Open stream" : "Start stream";
+
+    private void SetStreamingButtonContent(string label)
+    {
+        if (string.IsNullOrEmpty(label)) CallButton.Content = _callButtonDefaultContent;
+        else CallButton.Content = new TextBlock { Text = label, FontWeight = FontWeight.SemiBold };
+    }
+
+    private async void SendStreamMessage_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_activeDuplexSession is null || _selectedDocument is null || _selectedMethod is null) return;
+        if (!_selectedDocument.Messages.TryGetValue(_selectedMethod.Input, out var input)) return;
+        try
+        {
+            var payload = EncodeStreamRequest(StreamRequestEditor.Text, input, _selectedDocument.Messages, _selectedDocument.Enums);
+            SendStreamMessageButton.IsEnabled = false;
+            await _activeDuplexSession.SendAsync(payload);
+            SetStatus($"Sent stream message {_selectedStreamRequest + 1}", "#58A6FF");
+        }
+        catch (Exception ex)
+        {
+            StreamResponseEditor.Text = ex is RpcException rpc
+                ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}"
+                : ex.Message;
+            StreamResponseHint.Text = "Stream send failed";
+            SetStatus(StreamResponseEditor.Text, "#F85149");
+        }
+        finally { SendStreamMessageButton.IsEnabled = _activeDuplexSession is not null; }
+    }
+
+    private void AddStreamMessage_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedDocument is null || _selectedMethod?.ClientStreaming != true) return;
+        _streamRequests.Add(JsonSerializer.Serialize(
+            CreateMock(_selectedDocument, _selectedMethod.Input, new HashSet<string>(), _streamRequests.Count + 1), StateJsonOptions));
+        _selectedStreamRequest = _streamRequests.Count - 1;
+        RenderStreamRequestTabs();
+        StreamRequestEditor.Text = _streamRequests[_selectedStreamRequest];
+    }
+
+    private void RemoveStreamMessage_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: int index } || _streamRequests.Count <= 1) return;
+        _streamRequests.RemoveAt(index);
+        _selectedStreamRequest = Math.Clamp(_selectedStreamRequest > index ? _selectedStreamRequest - 1 : _selectedStreamRequest, 0, _streamRequests.Count - 1);
+        RenderStreamRequestTabs();
+        StreamRequestEditor.Text = _streamRequests[_selectedStreamRequest];
+    }
+
+    private void SelectStreamRequest_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: int index } || index < 0 || index >= _streamRequests.Count) return;
+        _selectedStreamRequest = index;
+        RenderStreamRequestTabs();
+        StreamRequestEditor.Text = _streamRequests[index];
+    }
+
+    private void RenderStreamRequestTabs()
+    {
+        StreamRequestTabs.Children.Clear();
+        for (var index = 0; index < _streamRequests.Count; index++)
+        {
+            var tab = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2 };
+            var select = new Button
+            {
+                Content = $"Stream {index + 1}", Tag = index, Padding = new Avalonia.Thickness(9, 4),
+                Background = Brush(index == _selectedStreamRequest ? "#1F6FEB" : "#10151C"),
+                BorderThickness = new Avalonia.Thickness(0), FontSize = 11
+            };
+            select.Click += SelectStreamRequest_Click;
+            tab.Children.Add(select);
+            if (_streamRequests.Count > 1)
+            {
+                var remove = new Button { Content = "×", Tag = index, Padding = new Avalonia.Thickness(6, 3), Background = Brush("#10151C"), BorderThickness = new Avalonia.Thickness(0), Foreground = Brush("#8B949E") };
+                remove.Click += RemoveStreamMessage_Click;
+                tab.Children.Add(remove);
+            }
+            StreamRequestTabs.Children.Add(tab);
+        }
+    }
+
+    private void RenderStreamResponseTabs()
+    {
+        StreamResponseTabs.Children.Clear();
+        for (var index = 0; index < _streamResponses.Count; index++)
+        {
+            var label = _selectedMethod?.ClientStreaming == true && _selectedMethod.ServerStreaming == false
+                ? "Response" : $"Stream {index + 1}";
+            var button = new Button
+            {
+                Content = label, Tag = index, Padding = new Avalonia.Thickness(9, 4),
+                Background = Brush(index == _selectedStreamResponse ? "#1F6FEB" : "#10151C"),
+                BorderThickness = new Avalonia.Thickness(0), FontSize = 11
+            };
+            button.Click += SelectStreamResponse_Click;
+            StreamResponseTabs.Children.Add(button);
+        }
+        StreamResponseCount.Text = $"{_streamResponses.Count} {(_streamResponses.Count == 1 ? "message" : "messages")}";
+    }
+
+    private void SelectStreamResponse_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: int index } || index < 0 || index >= _streamResponses.Count) return;
+        _selectedStreamResponse = index;
+        StreamResponseEditor.Text = _streamResponses[index];
+        RenderStreamResponseTabs();
+    }
+
+    private async Task AppendStreamResponseAsync(byte[] protobufResponse, ProtoMessage output,
+        IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums)
+    {
+        var responseJson = JsonSerializer.Serialize(GrpcWireCodec.Decode(protobufResponse, output, messages, enums), StateJsonOptions);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            _streamResponses.Add(responseJson);
+            _selectedStreamResponse = _streamResponses.Count - 1;
+            StreamResponseEditor.Text = responseJson;
+            StreamResponseHint.Text = $"Received response {_streamResponses.Count}";
+            RenderStreamResponseTabs();
+        });
     }
 
     private object? CreateMock(ProtoDocument document, string type, HashSet<string> path, int variant = 0)
@@ -464,6 +643,10 @@ public partial class MainWindow : Window
                 }
                 : field.Repeated
                 ? new[] { CreateMock(document, field.Type, path, 1), CreateMock(document, field.Type, path, 2) }
+                : type == "ErrorRequest" && field.Name == "status_code"
+                    ? "Unavailable"
+                : type == "ErrorRequest" && field.Name == "message"
+                    ? "Simulated error from the test service."
                 : field.Name is "request_id" or "correlation_id"
                     ? Guid.NewGuid().ToString()
                     : CreateMock(document, field.Type, path, variant);
@@ -493,12 +676,13 @@ public partial class MainWindow : Window
 
     private async void Call_Click(object? sender, RoutedEventArgs e)
     {
-        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Select a method first", "#D29922"); return; }
-        if (_selectedMethod.ClientStreaming || _selectedMethod.ServerStreaming)
+        if (_activeDuplexSession is not null)
         {
-            SetStatus("Only unary methods are supported right now (no streaming)", "#D29922");
+            await FinishInteractiveStreamAsync();
             return;
         }
+        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Select a method first", "#D29922"); return; }
+        var isStreaming = _selectedMethod.ClientStreaming || _selectedMethod.ServerStreaming;
 
         CallButton.IsEnabled = false;
         var progressRing = new CircularProgressIndicator { Width = 18, Height = 18, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
@@ -509,37 +693,152 @@ public partial class MainWindow : Window
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
         };
         busyContent.Children.Add(progressRing);
-        busyContent.Children.Add(new TextBlock { Text = "Sending...", FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+        busyContent.Children.Add(new TextBlock { Text = isStreaming ? "Streaming..." : "Sending...", FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
         CallButton.Content = busyContent;
-        ResponseEditor.Text = "";
-        ResponseHint.Text = "· request in progress";
+        if (isStreaming)
+        {
+            _streamResponses.Clear();
+            _selectedStreamResponse = 0;
+            StreamResponseEditor.Text = "";
+            StreamResponseHint.Text = "Waiting for stream responses...";
+            RenderStreamResponseTabs();
+        }
+        else
+        {
+            ResponseEditor.Text = "";
+            ResponseHint.Text = "· request in progress";
+        }
         SetStatus($"Calling {_selectedMethod.Service}/{_selectedMethod.Name}…", "#D29922");
         try
         {
-            using var json = JsonDocument.Parse(RequestEditor.Text ?? "{}");
-            var messages = _selectedDocument.Messages;
-            if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
-            if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
-            var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, _selectedDocument.Enums);
-            var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
-                .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-            var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, _serverCertificate?.DataBase64);
-            ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
-            ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
-            SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "#3FB950");
+            if (isStreaming) await CallStreamingAsync();
+            else
+            {
+                using var json = JsonDocument.Parse(RequestEditor.Text ?? "{}");
+                var messages = _selectedDocument.Messages;
+                if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
+                if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
+                var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, _selectedDocument.Enums);
+                var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
+                    .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
+                var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, _serverCertificate?.DataBase64);
+                ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
+                ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
+                SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "#3FB950");
+            }
         }
         catch (Exception ex)
         {
-            ResponseEditor.Text = ex.Message;
-            ResponseHint.Text = "· call failed";
-            SetStatus(ex is HttpRequestException ? $"Connection failed: {ex.Message}" : ex.Message, "#F85149");
+            var message = ex is RpcException rpc
+                ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}"
+                : ex.Message;
+            if (isStreaming)
+            {
+                StreamResponseEditor.Text = message;
+                StreamResponseHint.Text = "Call failed";
+            }
+            else
+            {
+                ResponseEditor.Text = message;
+                ResponseHint.Text = "· call failed";
+            }
+            SetStatus(ex is HttpRequestException ? $"Connection failed: {message}" : message, "#F85149");
         }
         finally
         {
             progressRing.Stop();
-            CallButton.Content = _callButtonDefaultContent;
+            CallButton.Content = isStreaming ? new TextBlock { Text = GetStreamingButtonLabel(), FontWeight = FontWeight.SemiBold } : _callButtonDefaultContent;
+            CallButton.IsEnabled = true;
+            if (_activeDuplexSession is not null) SendStreamMessageButton.IsEnabled = true;
+        }
+    }
+
+    private async Task FinishInteractiveStreamAsync()
+    {
+        var session = _activeDuplexSession;
+        if (session is null) return;
+        CallButton.IsEnabled = false;
+        SendStreamMessageButton.IsEnabled = false;
+        CallButton.Content = new TextBlock { Text = "Finishing...", FontWeight = FontWeight.SemiBold };
+        try
+        {
+            await session.CompleteAsync();
+            StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
+            SetStatus($"Streaming completed · {_selectedMethod?.Service}/{_selectedMethod?.Name}", "#3FB950");
+        }
+        catch (Exception ex)
+        {
+            var message = ex is RpcException rpc ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}" : ex.Message;
+            StreamResponseEditor.Text = message;
+            StreamResponseHint.Text = "Stream failed";
+            SetStatus(message, "#F85149");
+        }
+        finally
+        {
+            session.Dispose();
+            _activeDuplexSession = null;
+            ServiceTree.IsEnabled = true;
+            InteractiveStreamCheckBox.IsEnabled = true;
+            SendStreamMessageButton.IsEnabled = false;
+            CallButton.Content = new TextBlock { Text = GetStreamingButtonLabel(), FontWeight = FontWeight.SemiBold };
             CallButton.IsEnabled = true;
         }
+    }
+
+    private async Task CallStreamingAsync()
+    {
+        if (_selectedDocument is null || _selectedMethod is null) return;
+        var messages = _selectedDocument.Messages;
+        if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
+        if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
+        var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key)).Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
+        var address = AddressBox.Text ?? "";
+        var package = _selectedDocument.Package;
+        var method = _selectedMethod;
+        var certificate = _serverCertificate?.DataBase64;
+        var enums = _selectedDocument.Enums;
+
+        if (method.ClientStreaming && method.ServerStreaming && InteractiveStreamCheckBox.IsChecked == true)
+        {
+            _activeDuplexSession = GrpcStreamingTransport.StartInteractiveDuplexStreaming(address, package, method, metadata, certificate,
+                frame => AppendStreamResponseAsync(frame, output, messages, enums));
+            ServiceTree.IsEnabled = false;
+            InteractiveStreamCheckBox.IsEnabled = false;
+            SendStreamMessageButton.IsEnabled = true;
+            StreamResponseHint.Text = "Stream is open · send messages or finish the stream";
+            SetStatus($"Interactive stream open · {method.Service}/{method.Name}", "#58A6FF");
+            return;
+        }
+
+        if (!method.ClientStreaming)
+        {
+            var request = EncodeStreamRequest(StreamRequestEditor.Text, input, messages, enums);
+            await GrpcStreamingTransport.CallServerStreamingAsync(address, package, method, request, metadata, certificate,
+                frame => AppendStreamResponseAsync(frame, output, messages, enums));
+        }
+        else
+        {
+            var requests = _streamRequests.Select(value => EncodeStreamRequest(value, input, messages, enums)).ToArray();
+            if (!method.ServerStreaming)
+            {
+                var response = await GrpcStreamingTransport.CallClientStreamingAsync(address, package, method, requests, metadata, certificate);
+                await AppendStreamResponseAsync(response, output, messages, enums);
+            }
+            else
+            {
+                await GrpcStreamingTransport.CallDuplexStreamingAsync(address, package, method, requests, metadata, certificate,
+                    frame => AppendStreamResponseAsync(frame, output, messages, enums));
+            }
+        }
+        SetStatus($"Streaming completed · {method.Service}/{method.Name}", "#3FB950");
+        StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
+    }
+
+    private static byte[] EncodeStreamRequest(string? jsonText, ProtoMessage input,
+        IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums)
+    {
+        using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(jsonText) ? "{}" : jsonText);
+        return GrpcWireCodec.Encode(json.RootElement, input, messages, enums);
     }
 
     private void AddressBox_TextChanged(object? sender, TextChangedEventArgs e)
