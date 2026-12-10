@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">gRPC Tester — Stream Loop</title>
+  <desc id="desc">Two opposing stream arrows loop around a compact request and response core.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#193A45"/><stop offset="1" stop-color="#111C30"/></linearGradient>
+    <linearGradient id="aqua" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#79F0E3"/><stop offset="1" stop-color="#39B9D2"/></linearGradient>
+    <linearGradient id="whiteAqua" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#F3FFFF"/><stop offset="1" stop-color="#A6E9F1"/></linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <path d="M132 206c18-62 70-100 132-100 52 0 95 25 120 67" fill="none" stroke="url(#aqua)" stroke-width="22" stroke-linecap="round"/>
+  <path d="m358 155 31 22-38 10" fill="none" stroke="#68E8E2" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M380 306c-18 62-70 100-132 100-52 0-95-25-120-67" fill="none" stroke="url(#whiteAqua)" stroke-width="22" stroke-linecap="round"/>
+  <path d="m154 357-31-22 38-10" fill="none" stroke="#DFFBFF" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="156" y="190" width="200" height="132" rx="38" fill="#EAFBFF"/>
+  <path d="M205 237h102M205 274h67" fill="none" stroke="#1A5966" stroke-width="17" stroke-linecap="round"/>
+  <circle cx="333" cy="274" r="9" fill="#3AC7C9"/>
+</svg>

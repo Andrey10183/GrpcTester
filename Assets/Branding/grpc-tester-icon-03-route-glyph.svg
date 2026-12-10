@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">gRPC Tester — Route Glyph</title>
+  <desc id="desc">A geometric lowercase g formed from a streaming route and connected endpoints.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#20464B"/><stop offset="1" stop-color="#111D31"/></linearGradient>
+    <linearGradient id="route" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8DF3E4"/><stop offset=".55" stop-color="#43CFD1"/><stop offset="1" stop-color="#4EA9E8"/></linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <path d="M346 206v112c0 72-40 112-110 112-38 0-71-10-99-31" fill="none" stroke="#244B57" stroke-width="34" stroke-linecap="round"/>
+  <path d="M338 214a104 104 0 1 0 0 84v-42H239" fill="none" stroke="url(#route)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M239 256h167m-34-34 34 34-34 34" fill="none" stroke="#F2FEFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="134" cy="256" r="18" fill="#F2FEFF"/>
+  <circle cx="346" cy="214" r="12" fill="#F2FEFF"/>
+  <circle cx="406" cy="256" r="18" fill="#61E9DF"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">gRPC Tester — Three Nodes</title>
+  <desc id="desc">Three connected nodes form a minimal client, gRPC service, and server symbol.</desc>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#132B36"/>
+  <path d="M150 256h212" fill="none" stroke="#65DAD8" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="112" cy="256" r="37" fill="#132B36" stroke="#F1FCFF" stroke-width="17"/>
+  <circle cx="400" cy="256" r="37" fill="#132B36" stroke="#F1FCFF" stroke-width="17"/>
+  <circle cx="256" cy="256" r="56" fill="#62DDD8"/>
+  <circle cx="256" cy="256" r="18" fill="#16343D"/>
+</svg>

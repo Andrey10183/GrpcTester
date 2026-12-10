@@ -3,12 +3,14 @@ using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.Styling;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Grpc.Core;
 
 namespace GrpcTester;
@@ -30,13 +32,19 @@ public partial class MainWindow : Window
     private int _selectedStreamRequest;
     private int _selectedStreamResponse;
     private GrpcDuplexSession? _activeDuplexSession;
+    private bool _isLightTheme;
+    private Button? _previewOpener;
+    private readonly string _applicationVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
 
     public MainWindow()
     {
         InitializeComponent();
+        Title = $"gRPC Tester v{_applicationVersion}";
+        AboutVersion.Text = Title;
         _callButtonDefaultContent = CallButton.Content;
-        SetApplicationIcon();
         RestoreState();
+        ThemeSwitch.IsChecked = _isLightTheme;
+        ThemeSwitch.IsCheckedChanged += ThemeSwitch_Changed;
         UpdateCertificateUi();
         RenderMetadataRows();
         AddressBox.TextChanged += AddressBox_TextChanged;
@@ -46,50 +54,6 @@ public partial class MainWindow : Window
             _addressSaveCancellation?.Cancel();
             _activeDuplexSession?.Dispose();
         };
-    }
-
-    private void SetApplicationIcon()
-    {
-        const int size = 64;
-        var artwork = new Canvas { Width = size, Height = size };
-        artwork.Children.Add(new Border
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new Avalonia.CornerRadius(15),
-            Background = Brush("#111B31")
-        });
-        artwork.Children.Add(new Avalonia.Controls.Shapes.Path
-        {
-            Data = Geometry.Parse("M18,18 L32,32 L46,18 M32,32 L32,47"),
-            Stroke = Brush("#7DD3FC"),
-            StrokeThickness = 5,
-            Fill = Brushes.Transparent
-        });
-        AddIconNode(artwork, 18, 18, 18, "#EAF6FF", "#3B82F6");
-        AddIconNode(artwork, 46, 18, 18, "#EAF6FF", "#3B82F6");
-        AddIconNode(artwork, 32, 47, 18, "#EAF6FF", "#3B82F6");
-        AddIconNode(artwork, 32, 32, 22, "#22D3EE", "#FFFFFF");
-
-        artwork.Measure(new Avalonia.Size(size, size));
-        artwork.Arrange(new Avalonia.Rect(0, 0, size, size));
-        var bitmap = new RenderTargetBitmap(new Avalonia.PixelSize(size, size), new Avalonia.Vector(96, 96));
-        bitmap.Render(artwork);
-        BrandIcon.Source = bitmap;
-        Icon = new WindowIcon(bitmap);
-    }
-
-    private static void AddIconNode(Canvas canvas, double centerX, double centerY, double diameter, string fill, string centerFill)
-    {
-        var outer = new Avalonia.Controls.Shapes.Ellipse { Width = diameter, Height = diameter, Fill = Brush(fill) };
-        Canvas.SetLeft(outer, centerX - diameter / 2);
-        Canvas.SetTop(outer, centerY - diameter / 2);
-        canvas.Children.Add(outer);
-        var innerDiameter = diameter * 0.39;
-        var inner = new Avalonia.Controls.Shapes.Ellipse { Width = innerDiameter, Height = innerDiameter, Fill = Brush(centerFill) };
-        Canvas.SetLeft(inner, centerX - innerDiameter / 2);
-        Canvas.SetTop(inner, centerY - innerDiameter / 2);
-        canvas.Children.Add(inner);
     }
 
     private void RestoreState()
@@ -104,6 +68,8 @@ public partial class MainWindow : Window
         try
         {
             var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(_statePath)) ?? new AppState();
+            _isLightTheme = string.Equals(state.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            ApplyTheme();
             AddressBox.Text = state.Address;
             _metadata.AddRange(state.Metadata ?? []);
             if (state.ServerCertificate is not null)
@@ -122,14 +88,67 @@ public partial class MainWindow : Window
             }
             RenderProtoTree();
             if (_documents.Count != state.Protos.Count)
-                SetStatus("Some saved .proto files could not be read", "#D29922");
+                SetStatus("Some saved .proto files could not be read", "WarningBrush");
         }
         catch (Exception ex)
         {
             AddressBox.Text = "localhost:50051";
             RenderProtoTree();
-            SetStatus($"Could not load local settings: {ex.Message}", "#F85149");
+            SetStatus($"Could not load local settings: {ex.Message}", "ErrorBrush");
         }
+    }
+
+    private void Settings_Click(object? sender, RoutedEventArgs e)
+    {
+        SetSettingsVisible(!SettingsLayer.IsVisible);
+    }
+
+    private void SetSettingsVisible(bool visible)
+    {
+        AboutDetails.IsVisible = false;
+        SettingsLayer.IsVisible = visible;
+        if (visible) ThemeSwitch.Focus();
+        else SettingsButton.Focus();
+    }
+
+    private void SettingsBackdrop_Pressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    {
+        e.Handled = true;
+        SetSettingsVisible(false);
+    }
+
+    private void Settings_KeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key != Avalonia.Input.Key.Escape) return;
+        e.Handled = true;
+        SetSettingsVisible(false);
+    }
+
+    private async void ThemeSwitch_Changed(object? sender, RoutedEventArgs e)
+    {
+        var light = ThemeSwitch.IsChecked == true;
+        if (_isLightTheme == light) return;
+        _isLightTheme = light;
+        ApplyTheme();
+        await SaveStateAsync();
+    }
+
+    private void ApplyTheme()
+    {
+        if (Application.Current is not null)
+            Application.Current.RequestedThemeVariant = _isLightTheme ? ThemeVariant.Light : ThemeVariant.Dark;
+    }
+
+    private void About_Click(object? sender, RoutedEventArgs e)
+    {
+        AboutDetails.IsVisible = true;
+        AboutBackButton.Focus();
+    }
+
+    private void AboutBack_Click(object? sender, RoutedEventArgs e)
+    {
+        AboutDetails.IsVisible = false;
+        AboutButton.Focus();
     }
 
     private async void AddCertificate_Click(object? sender, RoutedEventArgs e)
@@ -152,9 +171,9 @@ public partial class MainWindow : Window
             };
             UpdateCertificateUi();
             await SaveStateAsync();
-            SetStatus($"Certificate {files[0].Name} added for TLS validation", "#3FB950");
+            SetStatus($"Certificate {files[0].Name} added for TLS validation", "SuccessBrush");
         }
-        catch (Exception ex) { SetStatus($"Could not load certificate: {ex.Message}", "#F85149"); }
+        catch (Exception ex) { SetStatus($"Could not load certificate: {ex.Message}", "ErrorBrush"); }
     }
 
     private async void RemoveCertificate_Click(object? sender, RoutedEventArgs e)
@@ -162,7 +181,7 @@ public partial class MainWindow : Window
         _serverCertificate = null;
         UpdateCertificateUi();
         await SaveStateAsync();
-        SetStatus("Custom certificate removed", "#8B949E");
+        SetStatus("Custom certificate removed", "SecondaryTextBrush");
     }
 
     private void UpdateCertificateUi()
@@ -203,9 +222,9 @@ public partial class MainWindow : Window
             else _documents.Add(document);
             RenderProtoTree();
             await SaveStateAsync();
-            SetStatus($"Loaded {document.Name} · methods: {document.Methods.Count}", "#3FB950");
+            SetStatus($"Loaded {document.Name} · methods: {document.Methods.Count}", "SuccessBrush");
         }
-        catch (Exception ex) { SetStatus($"Could not load .proto file: {ex.Message}", "#F85149"); }
+        catch (Exception ex) { SetStatus($"Could not load .proto file: {ex.Message}", "ErrorBrush"); }
     }
 
     private ProtoDocument ParseProto(string name, string? sourcePath, string content)
@@ -298,18 +317,37 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateFileLabel()
+    {
+        FileLabel.Text = _selectedDocument?.Name ?? _documents.Count switch
+        {
+            0 => "No file loaded",
+            1 => _documents[0].Name,
+            _ => $"{_documents.Count} files loaded"
+        };
+    }
+
     private void RenderProtoTree()
     {
+        UpdateFileLabel();
         ServiceTree.Items.Clear();
         foreach (var document in _documents)
         {
-            var fileHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-            fileHeader.Children.Add(new TextBlock { Text = "▣", Foreground = Brush("#58A6FF"), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+            var fileHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4 };
+            fileHeader.Children.Add(new TextBlock { Text = "▣", [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("InfoBrush"), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
             fileHeader.Children.Add(new TextBlock { Text = document.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 165 });
-            var remove = new Button { Content = "×", Tag = document, Padding = new Avalonia.Thickness(7, 2),
-                Background = Brush("#10151C"), BorderThickness = new Avalonia.Thickness(0), Foreground = Brush("#8B949E"),
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 116 });
+            var preview = new Button
+            {
+                Classes = { "fileAction" }, Tag = document,
+                Content = new PathIcon { Width = 14, Height = 16, Data = Geometry.Parse(
+                    "M3 1H12L17 6V21H3Z M5 3V19H15V8H10V3Z M12 4V6H14Z M7 11H13V12.5H7Z M7 15H13V16.5H7Z") }
+            };
+            ToolTip.SetTip(preview, "View .proto source");
+            Avalonia.Automation.AutomationProperties.SetName(preview, $"View source of {document.Name}");
+            preview.Click += PreviewProto_Click;
+            fileHeader.Children.Add(preview);
+            var remove = new Button { Classes = { "fileAction" }, Content = "×", Tag = document };
             ToolTip.SetTip(remove, "Remove .proto file");
             remove.Click += RemoveProto_Click;
             fileHeader.Children.Add(remove);
@@ -318,7 +356,7 @@ public partial class MainWindow : Window
             foreach (var group in document.Methods.GroupBy(x => x.Service))
             {
                 var serviceHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-                serviceHeader.Children.Add(new TextBlock { Text = "▣", FontSize = 11, Foreground = Brush("#F0883E"),
+                serviceHeader.Children.Add(new TextBlock { Text = "▣", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("ServiceBrush"),
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                 serviceHeader.Children.Add(new TextBlock { Text = group.Key, FontSize = 12, FontWeight = FontWeight.SemiBold,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
@@ -326,13 +364,13 @@ public partial class MainWindow : Window
                 foreach (var method in group)
                 {
                     var methodHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-                    methodHeader.Children.Add(new TextBlock { Text = "↳", FontSize = 14, Foreground = Brush("#3FB950"),
+                    methodHeader.Children.Add(new TextBlock { Text = "↳", FontSize = 14, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SuccessBrush"),
                         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                     methodHeader.Children.Add(new TextBlock { Text = method.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
                         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                     var methodButton = new Button { Content = methodHeader, Tag = new BoundMethod(document, method),
                         HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-                        Padding = new Avalonia.Thickness(6, 5), Background = Brush("#10151C"), BorderThickness = new Avalonia.Thickness(0),
+                        Padding = new Avalonia.Thickness(6, 5), [!Button.BackgroundProperty] = new DynamicResourceExtension("PanelBrush"), BorderThickness = new Avalonia.Thickness(0),
                         FontSize = 12, FontWeight = FontWeight.SemiBold };
                     methodButton.Click += Method_Click;
                     serviceNode.Items.Add(new TreeViewItem { Header = methodButton, IsExpanded = false });
@@ -340,12 +378,12 @@ public partial class MainWindow : Window
                 fileNode.Items.Add(serviceNode);
             }
             if (document.Methods.Count == 0)
-                fileNode.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No services found", FontSize = 11, Foreground = Brush("#6E7681") }, IsExpanded = false });
+                fileNode.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No services found", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush") }, IsExpanded = false });
 
             ServiceTree.Items.Add(fileNode);
         }
         if (_documents.Count == 0)
-            ServiceTree.Items.Add(new TextBlock { Text = "Load a .proto file to get started", FontSize = 11, Foreground = Brush("#6E7681"), Margin = new Avalonia.Thickness(5, 8) });
+            ServiceTree.Items.Add(new TextBlock { Text = "Load a .proto file to get started", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush"), Margin = new Avalonia.Thickness(5, 8) });
     }
 
     private void RenderMetadataRows()
@@ -360,8 +398,8 @@ public partial class MainWindow : Window
             Grid.SetColumn(valueBox, 1);
             keyBox.TextChanged += (_, _) => { item.Key = keyBox.Text ?? ""; ScheduleStateSave(); };
             valueBox.TextChanged += (_, _) => { item.Value = valueBox.Text ?? ""; ScheduleStateSave(); };
-            var remove = new Button { Content = "×", Padding = new Avalonia.Thickness(9, 5), Foreground = Brush("#F85149"),
-                Background = Brush("#161B22"), BorderThickness = new Avalonia.Thickness(0) };
+            var remove = new Button { Content = "×", Padding = new Avalonia.Thickness(9, 5), [!Button.ForegroundProperty] = new DynamicResourceExtension("ErrorBrush"),
+                [!Button.BackgroundProperty] = new DynamicResourceExtension("ControlBrush"), BorderThickness = new Avalonia.Thickness(0) };
             ToolTip.SetTip(remove, "Remove metadata");
             Grid.SetColumn(remove, 2);
             remove.Click += (_, _) => { _metadata.Remove(item); RenderMetadataRows(); ScheduleStateSave(); };
@@ -380,12 +418,43 @@ public partial class MainWindow : Window
         ScheduleStateSave();
     }
 
+    private void PreviewProto_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: ProtoDocument document } button) return;
+        e.Handled = true;
+        _previewOpener = button;
+        ProtoPreviewTitle.Text = document.Name;
+        ProtoSource.Inlines = ProtoSyntax.Highlight(document.Content);
+        ProtoSourceScroll.Offset = default;
+        ProtoPreview.IsVisible = true;
+        ProtoSource.Focus();
+    }
+
+    private void CloseProtoPreview()
+    {
+        ProtoPreview.IsVisible = false;
+        ProtoSource.ClearSelection();
+        ProtoSource.Inlines?.Clear();
+        _previewOpener?.Focus();
+        _previewOpener = null;
+    }
+
+    private void CloseProtoPreview_Click(object? sender, RoutedEventArgs e) => CloseProtoPreview();
+
+    private void ProtoPreview_KeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key != Avalonia.Input.Key.Escape) return;
+        e.Handled = true;
+        CloseProtoPreview();
+    }
+
     private async void RemoveProto_Click(object? sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (sender is not Button { Tag: ProtoDocument document }) return;
         _documents.Remove(document);
-        if (ReferenceEquals(_selectedDocument, document))
+        if (ReferenceEquals(_selectedDocument, document) ||
+            (document.SourcePath is not null && string.Equals(document.SourcePath, _selectedDocument?.SourcePath, StringComparison.OrdinalIgnoreCase)))
         {
             _selectedDocument = null;
             _selectedMethod = null;
@@ -397,7 +466,7 @@ public partial class MainWindow : Window
         }
         RenderProtoTree();
         await SaveStateAsync();
-        SetStatus($"Removed {document.Name}", "#8B949E");
+        SetStatus($"Removed {document.Name}", "SecondaryTextBrush");
     }
 
     private void Method_Click(object? sender, RoutedEventArgs e)
@@ -405,6 +474,7 @@ public partial class MainWindow : Window
         if (sender is not Button { Tag: BoundMethod bound }) return;
         _selectedDocument = bound.Document;
         _selectedMethod = bound.Method;
+        UpdateFileLabel();
         MethodTitle.Text = bound.Method.Name;
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
         var mockRequest = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
@@ -447,7 +517,56 @@ public partial class MainWindow : Window
         AddStreamMessageButton.IsVisible = bound.Method.ClientStreaming;
         RenderStreamRequestTabs();
         RenderStreamResponseTabs();
-        SetStatus($"Request model generated · {bound.Method.Input}", "#3FB950");
+        SetStatus($"Request model generated · {bound.Method.Input}", "SuccessBrush");
+    }
+
+    private void FormatRequest_Click(object? sender, RoutedEventArgs e)
+    {
+        var editor = sender == FormatStreamRequestButton ? StreamRequestEditor : RequestEditor;
+        var source = editor.Text ?? "";
+        try
+        {
+            var formatted = FormatJson(source);
+            if (source != formatted)
+            {
+                editor.SelectAll();
+                editor.SelectedText = formatted;
+                editor.CaretIndex = 0;
+            }
+            SetStatus("Request JSON formatted", "SuccessBrush");
+        }
+        catch (JsonException ex)
+        {
+            SetStatus($"Invalid JSON on line {ex.LineNumber + 1}: {ex.Message}", "ErrorBrush");
+        }
+        editor.Focus();
+    }
+
+    // Keep token spelling intact, including escaped strings, duplicate keys and numeric precision.
+    [GeneratedRegex(""" "(?:\\.|[^"\\])*" | [{}\[\],:] | [^\s{}\[\],:"]+ """, RegexOptions.IgnorePatternWhitespace)]
+    private static partial Regex JsonTokens();
+
+    private static string FormatJson(string source)
+    {
+        using var document = JsonDocument.Parse(source);
+        var result = new StringBuilder(source.Length);
+        int depth = 0;
+        char previous = '\0';
+        foreach (var token in JsonTokens().EnumerateMatches(source))
+        {
+            char current = source[token.Index];
+            bool closing = current is '}' or ']';
+            bool afterOpening = previous is '{' or '[';
+            if (closing) depth--;
+            if (previous == ',' || (afterOpening && !closing) || (closing && !afterOpening))
+                result.AppendLine().Append(' ', depth * 2);
+            else if (previous == ':')
+                result.Append(' ');
+            result.Append(source, token.Index, token.Length);
+            if (current is '{' or '[') depth++;
+            previous = current;
+        }
+        return result.ToString();
     }
 
     private void StreamRequestEditor_TextChanged(object? sender, TextChangedEventArgs e)
@@ -483,7 +602,7 @@ public partial class MainWindow : Window
             var payload = EncodeStreamRequest(StreamRequestEditor.Text, input, _selectedDocument.Messages, _selectedDocument.Enums);
             SendStreamMessageButton.IsEnabled = false;
             await _activeDuplexSession.SendAsync(payload);
-            SetStatus($"Sent stream message {_selectedStreamRequest + 1}", "#58A6FF");
+            SetStatus($"Sent stream message {_selectedStreamRequest + 1}", "InfoBrush");
         }
         catch (Exception ex)
         {
@@ -491,7 +610,7 @@ public partial class MainWindow : Window
                 ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}"
                 : ex.Message;
             StreamResponseHint.Text = "Stream send failed";
-            SetStatus(StreamResponseEditor.Text, "#F85149");
+            SetStatus(StreamResponseEditor.Text, "ErrorBrush");
         }
         finally { SendStreamMessageButton.IsEnabled = _activeDuplexSession is not null; }
     }
@@ -532,14 +651,15 @@ public partial class MainWindow : Window
             var select = new Button
             {
                 Content = $"Stream {index + 1}", Tag = index, Padding = new Avalonia.Thickness(9, 4),
-                Background = Brush(index == _selectedStreamRequest ? "#1F6FEB" : "#10151C"),
+                [!Button.ForegroundProperty] = new DynamicResourceExtension(index == _selectedStreamRequest ? "TextOnAccentBrush" : "ControlTextBrush"),
+                [!Button.BackgroundProperty] = new DynamicResourceExtension(index == _selectedStreamRequest ? "SelectionBrush" : "PanelBrush"),
                 BorderThickness = new Avalonia.Thickness(0), FontSize = 11
             };
             select.Click += SelectStreamRequest_Click;
             tab.Children.Add(select);
             if (_streamRequests.Count > 1)
             {
-                var remove = new Button { Content = "×", Tag = index, Padding = new Avalonia.Thickness(6, 3), Background = Brush("#10151C"), BorderThickness = new Avalonia.Thickness(0), Foreground = Brush("#8B949E") };
+                var remove = new Button { Content = "×", Tag = index, Padding = new Avalonia.Thickness(6, 3), [!Button.BackgroundProperty] = new DynamicResourceExtension("PanelBrush"), BorderThickness = new Avalonia.Thickness(0), [!Button.ForegroundProperty] = new DynamicResourceExtension("SecondaryTextBrush") };
                 remove.Click += RemoveStreamMessage_Click;
                 tab.Children.Add(remove);
             }
@@ -557,7 +677,8 @@ public partial class MainWindow : Window
             var button = new Button
             {
                 Content = label, Tag = index, Padding = new Avalonia.Thickness(9, 4),
-                Background = Brush(index == _selectedStreamResponse ? "#1F6FEB" : "#10151C"),
+                [!Button.ForegroundProperty] = new DynamicResourceExtension(index == _selectedStreamResponse ? "TextOnAccentBrush" : "ControlTextBrush"),
+                [!Button.BackgroundProperty] = new DynamicResourceExtension(index == _selectedStreamResponse ? "SelectionBrush" : "PanelBrush"),
                 BorderThickness = new Avalonia.Thickness(0), FontSize = 11
             };
             button.Click += SelectStreamResponse_Click;
@@ -681,7 +802,7 @@ public partial class MainWindow : Window
             await FinishInteractiveStreamAsync();
             return;
         }
-        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Select a method first", "#D29922"); return; }
+        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Select a method first", "WarningBrush"); return; }
         var isStreaming = _selectedMethod.ClientStreaming || _selectedMethod.ServerStreaming;
 
         CallButton.IsEnabled = false;
@@ -708,7 +829,7 @@ public partial class MainWindow : Window
             ResponseEditor.Text = "";
             ResponseHint.Text = "· request in progress";
         }
-        SetStatus($"Calling {_selectedMethod.Service}/{_selectedMethod.Name}…", "#D29922");
+        SetStatus($"Calling {_selectedMethod.Service}/{_selectedMethod.Name}…", "WarningBrush");
         try
         {
             if (isStreaming) await CallStreamingAsync();
@@ -724,7 +845,7 @@ public partial class MainWindow : Window
                 var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, _serverCertificate?.DataBase64);
                 ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
                 ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
-                SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "#3FB950");
+                SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "SuccessBrush");
             }
         }
         catch (Exception ex)
@@ -742,7 +863,7 @@ public partial class MainWindow : Window
                 ResponseEditor.Text = message;
                 ResponseHint.Text = "· call failed";
             }
-            SetStatus(ex is HttpRequestException ? $"Connection failed: {message}" : message, "#F85149");
+            SetStatus(ex is HttpRequestException ? $"Connection failed: {message}" : message, "ErrorBrush");
         }
         finally
         {
@@ -764,14 +885,14 @@ public partial class MainWindow : Window
         {
             await session.CompleteAsync();
             StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
-            SetStatus($"Streaming completed · {_selectedMethod?.Service}/{_selectedMethod?.Name}", "#3FB950");
+            SetStatus($"Streaming completed · {_selectedMethod?.Service}/{_selectedMethod?.Name}", "SuccessBrush");
         }
         catch (Exception ex)
         {
             var message = ex is RpcException rpc ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}" : ex.Message;
             StreamResponseEditor.Text = message;
             StreamResponseHint.Text = "Stream failed";
-            SetStatus(message, "#F85149");
+            SetStatus(message, "ErrorBrush");
         }
         finally
         {
@@ -806,7 +927,7 @@ public partial class MainWindow : Window
             InteractiveStreamCheckBox.IsEnabled = false;
             SendStreamMessageButton.IsEnabled = true;
             StreamResponseHint.Text = "Stream is open · send messages or finish the stream";
-            SetStatus($"Interactive stream open · {method.Service}/{method.Name}", "#58A6FF");
+            SetStatus($"Interactive stream open · {method.Service}/{method.Name}", "InfoBrush");
             return;
         }
 
@@ -830,7 +951,7 @@ public partial class MainWindow : Window
                     frame => AppendStreamResponseAsync(frame, output, messages, enums));
             }
         }
-        SetStatus($"Streaming completed · {method.Service}/{method.Name}", "#3FB950");
+        SetStatus($"Streaming completed · {method.Service}/{method.Name}", "SuccessBrush");
         StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
     }
 
@@ -861,7 +982,7 @@ public partial class MainWindow : Window
             await SaveStateAsync(cancellationToken);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { SetStatus($"Could not save server address: {ex.Message}", "#F85149"); }
+        catch (Exception ex) { SetStatus($"Could not save server address: {ex.Message}", "ErrorBrush"); }
     }
 
     private async Task SaveStateAsync(CancellationToken cancellationToken = default)
@@ -874,6 +995,7 @@ public partial class MainWindow : Window
             var state = new AppState
             {
                 Address = AddressBox.Text ?? "localhost:50051",
+                Theme = _isLightTheme ? "Light" : "Dark",
                 Protos = _documents.Select(x => new SavedProto { Name = x.Name, SourcePath = x.SourcePath, Content = x.Content }).ToList(),
                 Metadata = _metadata.ToList(),
                 ServerCertificate = _serverCertificate
@@ -885,8 +1007,11 @@ public partial class MainWindow : Window
         finally { _saveLock.Release(); }
     }
 
-    private void SetStatus(string text, string color) { StatusText.Text = text; StatusDot.Fill = Brush(color); }
-    private static IBrush Brush(string color) => new SolidColorBrush(Color.Parse(color));
+    private void SetStatus(string text, string brushKey)
+    {
+        StatusText.Text = text;
+        StatusDot[!Avalonia.Controls.Shapes.Shape.FillProperty] = new DynamicResourceExtension(brushKey);
+    }
 
     private sealed record ProtoDocument(string Name, string? SourcePath, string Content, string Package,
         Dictionary<string, ProtoMessage> Messages, Dictionary<string, ProtoEnum> Enums, List<ServiceMethod> Methods);
@@ -895,6 +1020,7 @@ public partial class MainWindow : Window
     {
         public AppState() { }
         public string Address { get; set; } = "localhost:50051";
+        public string Theme { get; set; } = "Dark";
         public List<SavedProto> Protos { get; set; } = [];
         public List<MetadataEntry> Metadata { get; set; } = [];
         public SavedCertificate? ServerCertificate { get; set; }

@@ -1,3 +1,54 @@
 <Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="GrpcTester.App" RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <ResourceDictionary>
+      <SolidColorBrush x:Key="TextOnAccentBrush" Color="White"/>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <Bitmap x:Key="BrandImage">avares://GrpcTester/Assets/Branding/app-icon-dark.png</Bitmap>
+          <WindowIcon x:Key="BrandWindowIcon">avares://GrpcTester/Assets/Branding/app-icon-dark.png</WindowIcon>
+          <Color x:Key="CanvasColor">#0D1117</Color>
+          <SolidColorBrush x:Key="CanvasBrush" Color="{StaticResource CanvasColor}"/>
+          <SolidColorBrush x:Key="PanelBrush" Color="#10151C"/>
+          <SolidColorBrush x:Key="ControlBrush" Color="#161B22"/>
+          <SolidColorBrush x:Key="DividerBrush" Color="#21262D"/>
+          <SolidColorBrush x:Key="BorderBrush" Color="#30363D"/>
+          <SolidColorBrush x:Key="TextBrush" Color="#E6EDF3"/>
+          <SolidColorBrush x:Key="ControlTextBrush" Color="#C9D1D9"/>
+          <SolidColorBrush x:Key="SecondaryTextBrush" Color="#8B949E"/>
+          <SolidColorBrush x:Key="HintBrush" Color="#959EA9"/>
+          <SolidColorBrush x:Key="InfoBrush" Color="#58A6FF"/>
+          <SolidColorBrush x:Key="SyntaxLiteralBrush" Color="#D2A8FF"/>
+          <SolidColorBrush x:Key="ServiceBrush" Color="#F0883E"/>
+          <SolidColorBrush x:Key="SuccessBrush" Color="#3FB950"/>
+          <SolidColorBrush x:Key="WarningBrush" Color="#D29922"/>
+          <SolidColorBrush x:Key="ErrorBrush" Color="#F85149"/>
+          <SolidColorBrush x:Key="SelectionBrush" Color="#1F6FEB"/>
+          <SolidColorBrush x:Key="SendBrush" Color="#238636"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <Bitmap x:Key="BrandImage">avares://GrpcTester/Assets/Branding/app-icon.png</Bitmap>
+          <WindowIcon x:Key="BrandWindowIcon">avares://GrpcTester/Assets/Branding/app-icon.png</WindowIcon>
+          <Color x:Key="CanvasColor">#F6F8FA</Color>
+          <SolidColorBrush x:Key="CanvasBrush" Color="{StaticResource CanvasColor}"/>
+          <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="ControlBrush" Color="#E9EEF3"/>
+          <SolidColorBrush x:Key="DividerBrush" Color="#D0D7DE"/>
+          <SolidColorBrush x:Key="BorderBrush" Color="#CBD3DC"/>
+          <SolidColorBrush x:Key="TextBrush" Color="#1F2328"/>
+          <SolidColorBrush x:Key="ControlTextBrush" Color="#344054"/>
+          <SolidColorBrush x:Key="SecondaryTextBrush" Color="#57606A"/>
+          <SolidColorBrush x:Key="HintBrush" Color="#55616D"/>
+          <SolidColorBrush x:Key="InfoBrush" Color="#095DB5"/>
+          <SolidColorBrush x:Key="SyntaxLiteralBrush" Color="#6639A6"/>
+          <SolidColorBrush x:Key="ServiceBrush" Color="#963F09"/>
+          <SolidColorBrush x:Key="SuccessBrush" Color="#176D30"/>
+          <SolidColorBrush x:Key="WarningBrush" Color="#805600"/>
+          <SolidColorBrush x:Key="ErrorBrush" Color="#B42318"/>
+          <SolidColorBrush x:Key="SelectionBrush" Color="#145BC4"/>
+          <SolidColorBrush x:Key="SendBrush" Color="#1C7631"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
   <Application.Styles><FluentTheme /></Application.Styles>
 </Application>

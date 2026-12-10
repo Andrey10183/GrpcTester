@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 940" role="img" aria-labelledby="title desc">
+  <title id="title">gRPC Tester icon concepts</title>
+  <desc id="desc">Six icon concepts, including three newly added minimalist directions.</desc>
+  <rect width="1440" height="940" rx="28" fill="#0D1117"/>
+  <text x="64" y="64" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="28" font-weight="700">gRPC Tester · icon concepts</text>
+  <text x="64" y="96" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="15">First row: expressive marks · second row: minimalist marks</text>
+  <g>
+    <rect x="48" y="124" width="424" height="376" rx="20" fill="#151B23" stroke="#303943"/>
+    <image href="grpc-tester-icon-01-duplex-node.svg" x="165" y="144" width="190" height="190"/>
+    <text x="82" y="384" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="18" font-weight="700">01 · Duplex Node</text>
+    <text x="82" y="415" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="14">A central hub with two-way stream arrows</text>
+  </g>
+  <g>
+    <rect x="508" y="124" width="424" height="376" rx="20" fill="#151B23" stroke="#303943"/>
+    <image href="grpc-tester-icon-02-stream-loop.svg" x="625" y="144" width="190" height="190"/>
+    <text x="542" y="384" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="18" font-weight="700">02 · Stream Loop</text>
+    <text x="542" y="415" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="14">Opposing streams around a request core</text>
+  </g>
+  <g>
+    <rect x="968" y="124" width="424" height="376" rx="20" fill="#151B23" stroke="#303943"/>
+    <image href="grpc-tester-icon-03-route-glyph.svg" x="1085" y="144" width="190" height="190"/>
+    <text x="1002" y="384" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="18" font-weight="700">03 · Route Glyph</text>
+    <text x="1002" y="415" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="14">A geometric “g” built from a streaming route</text>
+  </g>
+  <g>
+    <rect x="48" y="520" width="424" height="376" rx="20" fill="#151B23" stroke="#303943"/>
+    <image href="grpc-tester-icon-04-twin-arrows.svg" x="165" y="540" width="190" height="190"/>
+    <text x="82" y="780" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="18" font-weight="700">04 · Twin Arrows</text>
+    <text x="82" y="811" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="14">Two clean lines for request and response</text>
+  </g>
+  <g>
+    <rect x="508" y="520" width="424" height="376" rx="20" fill="#151B23" stroke="#303943"/>
+    <image href="grpc-tester-icon-05-three-nodes.svg" x="625" y="540" width="190" height="190"/>
+    <text x="542" y="780" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="18" font-weight="700">05 · Three Nodes</text>
+    <text x="542" y="811" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="14">A minimal client-service-server connection</text>
+  </g>
+  <g>
+    <rect x="968" y="520" width="424" height="376" rx="20" fill="#151B23" stroke="#303943"/>
+    <image href="grpc-tester-icon-06-minimal-g.svg" x="1085" y="540" width="190" height="190"/>
+    <text x="1002" y="780" fill="#E6EDF3" font-family="Inter,Segoe UI,sans-serif" font-size="18" font-weight="700">06 · Minimal g</text>
+    <text x="1002" y="811" fill="#8B949E" font-family="Inter,Segoe UI,sans-serif" font-size="14">A compact g-shaped streaming route</text>
+  </g>
+</svg>

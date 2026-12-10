@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">gRPC Tester — Minimal g</title>
+  <desc id="desc">A clean geometric g with a short arrow tail marks the gRPC request route.</desc>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#132B36"/>
+  <path d="M342 211a93 93 0 1 0 0 90v-45h-84m84 45v45c0 49-31 77-82 77-31 0-58-8-80-24" fill="none" stroke="#F1FCFF" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M258 256h140m-32-31 32 31-32 31" fill="none" stroke="#65DAD8" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
