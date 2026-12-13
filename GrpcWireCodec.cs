@@ -8,13 +8,16 @@ namespace GrpcTester;
 
 internal static class GrpcWireCodec
 {
+    internal const string DurationType = "google.protobuf.Duration";
+    internal const string AnyType = "google.protobuf.Any";
+    internal const long MaxDurationSeconds = 315_576_000_000L;
     public static byte[] Encode(JsonElement json, ProtoMessage message, IReadOnlyDictionary<string, ProtoMessage> messages,
         IReadOnlyDictionary<string, ProtoEnum> enums)
     {
-        if (message.Name == "Duration") return EncodeDuration(json);
-        if (message.Name == "Any") return EncodeAny(json, messages, enums);
-        if (message.Name == "Value") return EncodeValue(json, messages, enums);
-        if (message.Name == "ListValue") return EncodeListValue(json, messages, enums);
+        if (message.Name == DurationType) return EncodeDuration(json);
+        if (message.Name == AnyType) return EncodeAny(json, messages, enums);
+        if (message.Name == "google.protobuf.Value") return EncodeValue(json, messages, enums);
+        if (message.Name == "google.protobuf.ListValue") return EncodeListValue(json, messages, enums);
         if (TryGetWrapperValueType(message.Name, out var wrapperValueType))
             return EncodeWrapper(json, wrapperValueType, messages, enums);
         return EncodeOrdinary(json, message, messages, enums);
@@ -56,10 +59,10 @@ internal static class GrpcWireCodec
     public static object? Decode(ReadOnlySpan<byte> data, ProtoMessage message, IReadOnlyDictionary<string, ProtoMessage> messages,
         IReadOnlyDictionary<string, ProtoEnum> enums)
     {
-        if (message.Name == "Duration") return DecodeDuration(data);
-        if (message.Name == "Any") return DecodeAny(data, messages, enums);
-        if (message.Name == "Value") return DecodeValue(data, messages, enums);
-        if (message.Name == "ListValue") return DecodeListValue(data, messages, enums);
+        if (message.Name == DurationType) return DecodeDuration(data);
+        if (message.Name == AnyType) return DecodeAny(data, messages, enums);
+        if (message.Name == "google.protobuf.Value") return DecodeValue(data, messages, enums);
+        if (message.Name == "google.protobuf.ListValue") return DecodeListValue(data, messages, enums);
         if (TryGetWrapperValueType(message.Name, out var wrapperType))
         {
             var fields = DecodeOrdinary(data, message, messages, enums);
@@ -150,9 +153,9 @@ internal static class GrpcWireCodec
     {
         valueType = messageName switch
         {
-            "DoubleValue" => "double", "FloatValue" => "float", "Int64Value" => "int64",
-            "UInt64Value" => "uint64", "Int32Value" => "int32", "UInt32Value" => "uint32",
-            "BoolValue" => "bool", "StringValue" => "string", "BytesValue" => "bytes", _ => ""
+            "google.protobuf.DoubleValue" => "double", "google.protobuf.FloatValue" => "float", "google.protobuf.Int64Value" => "int64",
+            "google.protobuf.UInt64Value" => "uint64", "google.protobuf.Int32Value" => "int32", "google.protobuf.UInt32Value" => "uint32",
+            "google.protobuf.BoolValue" => "bool", "google.protobuf.StringValue" => "string", "google.protobuf.BytesValue" => "bytes", _ => ""
         };
         return valueType.Length > 0;
     }
@@ -160,31 +163,38 @@ internal static class GrpcWireCodec
     private static byte[] EncodeDuration(JsonElement json)
     {
         if (json.ValueKind != JsonValueKind.String) throw new InvalidDataException("Duration must use the protobuf JSON string form, for example '1.25s'.");
-        var match = System.Text.RegularExpressions.Regex.Match(json.GetString()!, @"^(?<negative>-)?(?<seconds>\d+)(?:\.(?<fraction>\d{1,9}))?s$");
-        if (!match.Success) throw new InvalidDataException("Invalid Duration. Use seconds with an optional fraction and trailing 's'.");
-        var seconds = long.Parse(match.Groups["seconds"].Value, CultureInfo.InvariantCulture);
-        var nanos = match.Groups["fraction"].Success
-            ? int.Parse(match.Groups["fraction"].Value.PadRight(9, '0'), CultureInfo.InvariantCulture) : 0;
-        if (match.Groups["negative"].Success) { seconds = -seconds; nanos = -nanos; }
-        if (seconds < -315_576_000_000L || seconds > 315_576_000_000L || Math.Abs((long)nanos) >= 1_000_000_000)
-            throw new InvalidDataException("Duration is outside the protobuf range.");
-        var fields = new ProtoMessage("Duration", [new ProtoField(1, "seconds", "int64", false), new ProtoField(2, "nanos", "int32", false)]);
+        if (!TryReadDuration(json.GetString(), out var seconds, out var nanos))
+            throw new InvalidDataException("Invalid Duration. Use seconds within the protobuf range with up to 9 fractional digits and a trailing 's'.");
+        var fields = new ProtoMessage(DurationType, [new ProtoField(1, "seconds", "int64", false), new ProtoField(2, "nanos", "int32", false)]);
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(new { seconds, nanos }));
         return EncodeOrdinary(document.RootElement, fields, new Dictionary<string, ProtoMessage>(), new Dictionary<string, ProtoEnum>());
     }
 
     private static string DecodeDuration(ReadOnlySpan<byte> data)
     {
-        var fields = new ProtoMessage("Duration", [new ProtoField(1, "seconds", "int64", false), new ProtoField(2, "nanos", "int32", false)]);
+        var fields = new ProtoMessage(DurationType, [new ProtoField(1, "seconds", "int64", false), new ProtoField(2, "nanos", "int32", false)]);
         var decoded = DecodeOrdinary(data, fields, new Dictionary<string, ProtoMessage>(), new Dictionary<string, ProtoEnum>());
         var seconds = Convert.ToInt64(decoded.GetValueOrDefault("seconds") ?? 0L, CultureInfo.InvariantCulture);
         var nanos = Convert.ToInt32(decoded.GetValueOrDefault("nanos") ?? 0, CultureInfo.InvariantCulture);
-        var negative = seconds < 0 || nanos < 0;
-        var whole = Math.Abs(seconds);
-        var fraction = Math.Abs(nanos);
-        var text = fraction == 0 ? whole.ToString(CultureInfo.InvariantCulture) :
-            $"{whole}.{fraction:D9}".TrimEnd('0');
-        return (negative ? "-" : "") + text + "s";
+        return (seconds + nanos / 1_000_000_000m).ToString("0.#########", CultureInfo.InvariantCulture) + "s";
+    }
+
+    internal static bool TryReadDuration(string? text, out long seconds, out int nanos)
+    {
+        seconds = 0;
+        nanos = 0;
+        if (text is null) return false;
+        var match = System.Text.RegularExpressions.Regex.Match(text, @"\A(?<negative>-)?(?<seconds>[0-9]+)(?:\.(?<fraction>[0-9]{1,9}))?s\z");
+        if (!match.Success || !long.TryParse(match.Groups["seconds"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out seconds)
+            || seconds > MaxDurationSeconds) return false;
+        if (match.Groups["fraction"].Success)
+            nanos = int.Parse(match.Groups["fraction"].Value.PadRight(9, '0'), CultureInfo.InvariantCulture);
+        if (match.Groups["negative"].Success)
+        {
+            seconds = -seconds;
+            nanos = -nanos;
+        }
+        return true;
     }
 
     private static byte[] EncodeAny(JsonElement json, IReadOnlyDictionary<string, ProtoMessage> messages,
@@ -193,9 +203,9 @@ internal static class GrpcWireCodec
         if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("@type", out var typeElement))
             throw new InvalidDataException("Any JSON must include an '@type' property.");
         var typeUrl = typeElement.GetString() ?? throw new InvalidDataException("Any '@type' must be a string.");
-        var shortName = typeUrl.Split('/').Last().Split('.').Last();
+        var typeName = typeUrl.Split('/').Last();
         byte[] payload;
-        if (!messages.TryGetValue(shortName, out var embeddedType))
+        if (!messages.TryGetValue(typeName, out var embeddedType))
         {
             if (json.TryGetProperty("value", out var rawValue) && rawValue.ValueKind == JsonValueKind.String)
             {
@@ -207,10 +217,10 @@ internal static class GrpcWireCodec
         else
         {
             JsonElement embeddedJson;
-            if (IsSpecialJsonWkt(shortName))
+            if (IsSpecialJsonWkt(typeName))
             {
                 if (!json.TryGetProperty("value", out embeddedJson)) throw new InvalidDataException("Any values containing well-known types require a 'value' property.");
-                if (shortName == "Timestamp") embeddedJson = TimestampJsonToMessage(embeddedJson);
+                if (typeName == "google.protobuf.Timestamp") embeddedJson = TimestampJsonToMessage(embeddedJson);
             }
             else
             {
@@ -246,13 +256,13 @@ internal static class GrpcWireCodec
                 default: SkipField(data, ref offset, (int)(tag & 7)); break;
             }
         }
-        var shortName = typeUrl.Split('/').Last().Split('.').Last();
-        if (!messages.TryGetValue(shortName, out var embeddedType))
+        var typeName = typeUrl.Split('/').Last();
+        if (!messages.TryGetValue(typeName, out var embeddedType))
             return new Dictionary<string, object?> { ["@type"] = typeUrl, ["value"] = Convert.ToBase64String(payload) };
         var decoded = Decode(payload, embeddedType, messages, enums);
-        if (IsSpecialJsonWkt(shortName))
+        if (IsSpecialJsonWkt(typeName))
         {
-            if (shortName == "Timestamp" && decoded is Dictionary<string, object?> timestamp)
+            if (typeName == "google.protobuf.Timestamp" && decoded is Dictionary<string, object?> timestamp)
                 decoded = TimestampMessageToJson(timestamp);
             return new Dictionary<string, object?> { ["@type"] = typeUrl, ["value"] = decoded };
         }
@@ -262,15 +272,23 @@ internal static class GrpcWireCodec
         return result;
     }
 
-    private static bool IsSpecialJsonWkt(string name) => name is "Timestamp" or "Duration" or "Struct" or "Value" or "ListValue" || TryGetWrapperValueType(name, out _);
+    internal static bool IsSpecialJsonWkt(string name) => name is "google.protobuf.Timestamp" or DurationType or AnyType
+        or "google.protobuf.Struct" or "google.protobuf.Value" or "google.protobuf.ListValue" || TryGetWrapperValueType(name, out _);
 
     private static JsonElement TimestampJsonToMessage(JsonElement json)
     {
         if (json.ValueKind != JsonValueKind.String) throw new InvalidDataException("Timestamp inside Any must use the protobuf JSON timestamp string form.");
         var text = json.GetString()!;
-        var match = System.Text.RegularExpressions.Regex.Match(text, @"^(?<seconds>-?\d+)(?:\.(?<fraction>\d{1,9}))?Z$");
-        if (!match.Success) throw new InvalidDataException("Invalid Timestamp JSON value.");
-        var seconds = long.Parse(match.Groups["seconds"].Value, CultureInfo.InvariantCulture);
+        var match = System.Text.RegularExpressions.Regex.Match(text,
+            @"\A(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}|-?[0-9]+)(?:\.(?<fraction>[0-9]{1,9}))?(?<zone>Z|[+-][0-9]{2}:[0-9]{2})\z");
+        long seconds;
+        if (match.Success && DateTimeOffset.TryParseExact(match.Groups["date"].Value + match.Groups["zone"].Value,
+                "yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant))
+            seconds = instant.ToUnixTimeSeconds();
+        else if (!match.Success || match.Groups["zone"].Value != "Z"
+                 || !long.TryParse(match.Groups["date"].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out seconds)
+                 || seconds is < -62135596800L or > 253402300799L)
+            throw new InvalidDataException("Invalid Timestamp JSON value.");
         var nanos = match.Groups["fraction"].Success ? int.Parse(match.Groups["fraction"].Value.PadRight(9, '0'), CultureInfo.InvariantCulture) : 0;
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { seconds, nanos }));
         return doc.RootElement.Clone();
@@ -300,7 +318,7 @@ internal static class GrpcWireCodec
             case JsonValueKind.False: case JsonValueKind.True:
                 WriteVarint(output, 0x20); WriteVarint(output, json.GetBoolean() ? 1UL : 0UL); break;
             case JsonValueKind.Object:
-                WriteVarint(output, 0x2A); WriteLengthDelimited(output, Encode(json, messages["Struct"], messages, enums)); break;
+                WriteVarint(output, 0x2A); WriteLengthDelimited(output, Encode(json, messages["google.protobuf.Struct"], messages, enums)); break;
             case JsonValueKind.Array:
                 WriteVarint(output, 0x32); WriteLengthDelimited(output, EncodeListValue(json, messages, enums)); break;
             default: throw new InvalidDataException("Unsupported JSON value for google.protobuf.Value.");
@@ -322,7 +340,7 @@ internal static class GrpcWireCodec
                 case 2: result = BitConverter.Int64BitsToDouble(ReadInt64(data, ref offset)); break;
                 case 3: result = Encoding.UTF8.GetString(ReadLengthDelimited(data, ref offset)); break;
                 case 4: result = ReadVarint(data, ref offset) != 0; break;
-                case 5: result = Decode(ReadLengthDelimited(data, ref offset), messages["Struct"], messages, enums); break;
+                case 5: result = Decode(ReadLengthDelimited(data, ref offset), messages["google.protobuf.Struct"], messages, enums); break;
                 case 6: result = DecodeListValue(ReadLengthDelimited(data, ref offset), messages, enums); break;
                 default: SkipField(data, ref offset, (int)(tag & 7)); break;
             }
@@ -335,7 +353,7 @@ internal static class GrpcWireCodec
     {
         if (json.ValueKind != JsonValueKind.Array) throw new InvalidDataException("google.protobuf.ListValue must be represented by a JSON array.");
         using var output = new MemoryStream();
-        var valueField = new ProtoField(1, "values", "Value", true);
+        var valueField = new ProtoField(1, "values", "google.protobuf.Value", true);
         foreach (var item in json.EnumerateArray()) WriteField(output, valueField, item, messages, enums);
         return output.ToArray();
     }
@@ -353,7 +371,7 @@ internal static class GrpcWireCodec
         return values;
     }
 
-    private static object ParseMapKey(string key, string rawType) => Normalize(rawType) switch
+    internal static object ParseMapKey(string key, string rawType) => Normalize(rawType) switch
     {
         "string" => key,
         "bool" => bool.Parse(key),
@@ -364,7 +382,7 @@ internal static class GrpcWireCodec
         _ => throw new InvalidDataException($"Unsupported protobuf map key type '{rawType}'.")
     };
 
-    private static string MapKeyToString(object? key) => key switch
+    internal static string MapKeyToString(object? key) => key switch
     {
         null => "",
         bool value => value ? "true" : "false",
@@ -478,8 +496,7 @@ internal static class GrpcWireCodec
     {
         if (value.ValueKind == JsonValueKind.Number) return unchecked((ulong)value.GetInt32());
         var name = value.GetString();
-        var match = enumDefinition.Values.FirstOrDefault(x => string.Equals(x.Value, name, StringComparison.Ordinal));
-        if (match.Value is not null) return unchecked((ulong)match.Key);
+        if (name is not null && enumDefinition.Numbers.TryGetValue(name, out var number)) return unchecked((ulong)number);
         throw new InvalidDataException($"Unknown value '{name}' for enum '{enumDefinition.Name}'.");
     }
 
@@ -497,7 +514,7 @@ internal static class GrpcWireCodec
 
     private static bool IsPackable(string type) => IsScalar(type) && type is not "string" and not "bytes";
     private static bool IsScalar(string type) => type is "double" or "float" or "int32" or "int64" or "uint32" or "uint64" or "sint32" or "sint64" or "fixed32" or "fixed64" or "sfixed32" or "sfixed64" or "bool" or "enum";
-    private static string Normalize(string type) => type.TrimStart('.').Split('.').Last();
+    private static string Normalize(string type) => type.TrimStart('.');
 
     private static bool TryProperty(JsonElement json, string name, out JsonElement value)
     {
@@ -506,7 +523,7 @@ internal static class GrpcWireCodec
         return json.TryGetProperty(camel, out value);
     }
 
-    private static string RegexUnderscoreToCamel(string name)
+    internal static string RegexUnderscoreToCamel(string name)
     {
         var sb = new StringBuilder(name.Length); var upper = false;
         foreach (var c in name) { if (c == '_') upper = true; else { sb.Append(upper ? char.ToUpperInvariant(c) : c); upper = false; } }
@@ -544,5 +561,5 @@ internal static class GrpcWireCodec
 internal sealed record ProtoField(int Number, string Name, string Type, bool Repeated, string? OneofGroup = null,
     bool Optional = false, string? MapKeyType = null);
 internal sealed record ProtoMessage(string Name, IReadOnlyList<ProtoField> Fields);
-internal sealed record ProtoEnum(string Name, IReadOnlyDictionary<int, string> Values);
+internal sealed record ProtoEnum(string Name, IReadOnlyDictionary<int, string> Values, IReadOnlyDictionary<string, int> Numbers);
 internal sealed record ServiceMethod(string Service, string Name, string Input, string Output, bool ClientStreaming, bool ServerStreaming);

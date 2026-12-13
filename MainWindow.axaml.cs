@@ -1,23 +1,31 @@
+using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.Styling;
 using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.VisualTree;
 using Grpc.Core;
+using IconPath = Avalonia.Controls.Shapes.Path;
 
 namespace GrpcTester;
 
 public partial class MainWindow : Window
 {
     private static readonly JsonSerializerOptions StateJsonOptions = new() { WriteIndented = true };
+    private static readonly Geometry PreviewFileIcon = Geometry.Parse("M2 1 H11 L16 6 V17 H2 Z M11 1 V6 H16 M6 9 H12 M6 13 H12");
+    private static readonly Geometry TrashIcon = Geometry.Parse("M2 5 H16 M4 5 L5 17 H13 L14 5 M6 5 V1 H12 V5 M7.5 8 V14 M10.5 8 V14");
     private readonly List<ProtoDocument> _documents = [];
     private readonly List<MetadataEntry> _metadata = [];
     private readonly List<string> _streamRequests = [];
@@ -32,23 +40,44 @@ public partial class MainWindow : Window
     private int _selectedStreamRequest;
     private int _selectedStreamResponse;
     private GrpcDuplexSession? _activeDuplexSession;
+    private long _duplexStartedAt;
     private bool _isLightTheme;
+    private bool _stackEditors;
     private Button? _previewOpener;
+    private sealed record ErrorSource(string Name, string Content, int Line, int Column);
+    private ErrorSource? _errorSource;
+
     private readonly string _applicationVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
 
     public MainWindow()
     {
         InitializeComponent();
+        RemoveCertificateIcon.Data = TrashIcon;
+        ServiceTree.Tapped += ProtoTree_Tapped;
+        InitializeTimestampInputs();
+        ProtoPreview.AddHandler(KeyDownEvent, ProtoPreview_KeyDown, RoutingStrategies.Tunnel);
         Title = $"gRPC Tester v{_applicationVersion}";
         AboutVersion.Text = Title;
         _callButtonDefaultContent = CallButton.Content;
         RestoreState();
         ThemeSwitch.IsChecked = _isLightTheme;
         ThemeSwitch.IsCheckedChanged += ThemeSwitch_Changed;
+        HorizontalLayoutOption.IsChecked = !_stackEditors;
+        VerticalLayoutOption.IsChecked = _stackEditors;
+        ApplyEditorLayout();
+        HorizontalLayoutOption.IsCheckedChanged += EditorLayoutOption_Changed;
+        VerticalLayoutOption.IsCheckedChanged += EditorLayoutOption_Changed;
         UpdateCertificateUi();
+        CertificateButton.PointerEntered += (_, _) => UpdateCertificateUi();
+        Activated += (_, _) => UpdateCertificateUi();
+        AddressTlsSwitch.IsCheckedChanged += AddressTlsSwitch_Changed;
         RenderMetadataRows();
         AddressBox.TextChanged += AddressBox_TextChanged;
         StreamRequestEditor.TextChanged += StreamRequestEditor_TextChanged;
+        RequestEditor.TextChanged += (_, _) => UpdateJsonAnnotations(RequestEditor, response: false);
+        StreamRequestEditor.TextChanged += (_, _) => UpdateJsonAnnotations(StreamRequestEditor, response: false);
+        ResponseEditor.TextChanged += (_, _) => UpdateJsonAnnotations(ResponseEditor, response: true);
+        StreamResponseEditor.TextChanged += (_, _) => UpdateJsonAnnotations(StreamResponseEditor, response: true);
         Closed += (_, _) =>
         {
             _addressSaveCancellation?.Cancel();
@@ -70,20 +99,23 @@ public partial class MainWindow : Window
             var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(_statePath)) ?? new AppState();
             _isLightTheme = string.Equals(state.Theme, "Light", StringComparison.OrdinalIgnoreCase);
             ApplyTheme();
+            _stackEditors = state.StackEditors;
             AddressBox.Text = state.Address;
+            NormalizeAddressInput();
             _metadata.AddRange(state.Metadata ?? []);
             if (state.ServerCertificate is not null)
             {
                 try
                 {
                     using var certificate = LoadCertificate(Convert.FromBase64String(state.ServerCertificate.DataBase64));
+                    state.ServerCertificate.Details = DescribeCertificate(certificate);
                     _serverCertificate = state.ServerCertificate;
                 }
                 catch { _serverCertificate = null; }
             }
             foreach (var saved in state.Protos)
             {
-                try { _documents.Add(ParseProto(saved.Name, saved.SourcePath, saved.Content)); }
+                try { _documents.Add(ParseProto(saved.Name, saved.SourcePath, saved.Content, state.Protos, saved.Imports)); }
                 catch { /* Skip a damaged proto file and keep the other saved entries available. */ }
             }
             RenderProtoTree();
@@ -93,6 +125,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             AddressBox.Text = "localhost:50051";
+            AddressTlsSwitch.IsChecked = false;
             RenderProtoTree();
             SetStatus($"Could not load local settings: {ex.Message}", "ErrorBrush");
         }
@@ -139,6 +172,41 @@ public partial class MainWindow : Window
             Application.Current.RequestedThemeVariant = _isLightTheme ? ThemeVariant.Light : ThemeVariant.Dark;
     }
 
+    private async void EditorLayoutOption_Changed(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { IsChecked: true }) return;
+        var stacked = sender == VerticalLayoutOption;
+        if (_stackEditors == stacked) return;
+        _stackEditors = stacked;
+        ApplyEditorLayout();
+        try { await SaveStateAsync(); }
+        catch (Exception ex) { SetStatus($"Could not save editor layout: {ex.Message}", "ErrorBrush"); }
+    }
+
+    private void ApplyEditorLayout()
+    {
+        ArrangeEditorPanes(UnaryBody, UnaryDivider, UnaryResponsePane, _stackEditors);
+        ArrangeEditorPanes(StreamingBody, StreamDivider, StreamResponsePane, _stackEditors);
+        Grid.SetIsSharedSizeScope(StreamingBody, !_stackEditors);
+    }
+
+    private static void ArrangeEditorPanes(Grid body, GridSplitter divider, Grid response, bool stacked)
+    {
+        body.RowDefinitions = new RowDefinitions(stacked ? "*,12,*" : "*");
+        body.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "*,12,*");
+        if (stacked)
+            body.RowDefinitions[0].MinHeight = body.RowDefinitions[2].MinHeight = 120;
+        else
+            body.ColumnDefinitions[0].MinWidth = body.ColumnDefinitions[2].MinWidth = 240;
+
+        divider.ResizeDirection = stacked ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+        divider.Classes.Set("stacked", stacked);
+        Grid.SetRow(divider, stacked ? 1 : 0);
+        Grid.SetColumn(divider, stacked ? 0 : 1);
+        Grid.SetRow(response, stacked ? 2 : 0);
+        Grid.SetColumn(response, stacked ? 0 : 2);
+    }
+
     private void About_Click(object? sender, RoutedEventArgs e)
     {
         AboutDetails.IsVisible = true;
@@ -167,7 +235,8 @@ public partial class MainWindow : Window
             _serverCertificate = new SavedCertificate
             {
                 Name = files[0].Name,
-                DataBase64 = Convert.ToBase64String(certificate.RawData)
+                DataBase64 = Convert.ToBase64String(certificate.RawData),
+                Details = DescribeCertificate(certificate)
             };
             UpdateCertificateUi();
             await SaveStateAsync();
@@ -186,11 +255,76 @@ public partial class MainWindow : Window
 
     private void UpdateCertificateUi()
     {
+        var tls = AddressTlsSwitch.IsChecked == true;
+        CertificateButton.IsVisible = tls;
         CertificateButtonLabel.Text = _serverCertificate?.Name ?? "Add certificate";
-        RemoveCertificateButton.IsVisible = _serverCertificate is not null;
+        RemoveCertificateButton.IsVisible = tls && _serverCertificate is not null;
+        var warning = tls && _serverCertificate is not null ? GetCertificateWarning(_serverCertificate) : null;
+        CertificateButtonLabel.Classes.Set("certificateWarning", warning is not null);
+        var warningText = warning is null ? "" : $"{warning}\n\n";
         ToolTip.SetTip(CertificateButton, _serverCertificate is null
             ? "Add a root CA or self-signed server certificate"
-            : $"Replace certificate: {_serverCertificate.Name}");
+            : new TextBlock
+            {
+                Text = $"{warningText}{_serverCertificate.Details}\nClick to replace the certificate.",
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 440
+            });
+    }
+
+    private string? GetCertificateWarning(SavedCertificate saved)
+    {
+        using var certificate = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(saved.DataBase64));
+        var warnings = new List<string>(2);
+        if (DateTime.UtcNow > certificate.NotAfter.ToUniversalTime())
+            warnings.Add($"Certificate expired on {certificate.NotAfter.ToString("d", CultureInfo.CurrentCulture)}.");
+
+        if (!IsCaCertificate(certificate) && Uri.TryCreate(GetServerAddress(), UriKind.Absolute, out var endpoint))
+        {
+            try
+            {
+                if (!certificate.MatchesHostname(endpoint.IdnHost))
+                    warnings.Add($"Certificate does not match the host {endpoint.Host}.");
+            }
+            catch (Exception ex) when (ex is ArgumentException or UriFormatException)
+            {
+                // Skip hostname matching while the address is incomplete or invalid.
+            }
+            catch (CryptographicException)
+            {
+                warnings.Add("The host names in this certificate could not be read.");
+            }
+        }
+
+        return warnings.Count == 0 ? null : string.Join("\n", warnings);
+    }
+
+    private static bool IsCaCertificate(X509Certificate2 certificate) =>
+        certificate.Extensions.OfType<X509BasicConstraintsExtension>().Any(extension => extension.CertificateAuthority);
+
+    private static string DescribeCertificate(X509Certificate2 certificate)
+    {
+        var hosts = "Not specified";
+        if (IsCaCertificate(certificate))
+        {
+            hosts = "No specific host (CA certificate)";
+        }
+        else
+        {
+            var names = certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>()
+                .SelectMany(extension => extension.EnumerateDnsNames()
+                    .Concat(extension.EnumerateIPAddresses().Select(address => address.ToString())))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (names.Length > 0)
+                hosts = string.Join(", ", names);
+            else if (certificate.GetNameInfo(X509NameType.DnsName, forIssuer: false) is { Length: > 0 } dnsName)
+                hosts = dnsName;
+        }
+
+        var issuer = string.IsNullOrWhiteSpace(certificate.Issuer) ? "Not specified" : certificate.Issuer;
+        var expiry = certificate.NotAfter.ToString("d", CultureInfo.CurrentCulture);
+        return $"Hosts: {hosts}\nIssued by: {issuer}\nValid until: {expiry}";
     }
 
     private static X509Certificate2 LoadCertificate(byte[] bytes)
@@ -211,110 +345,54 @@ public partial class MainWindow : Window
         });
         if (files.Count == 0) return;
 
+        await LoadProtoAsync(files[0].Name, files[0].Path.LocalPath);
+    }
+
+    private async Task LoadProtoAsync(string name, string sourcePath)
+    {
+        ProtoDocument document;
         try
         {
-            var sourcePath = files[0].Path.LocalPath;
             var content = await File.ReadAllTextAsync(sourcePath);
-            var document = ParseProto(files[0].Name, sourcePath, content);
-            var existing = _documents.FindIndex(x => x.SourcePath is not null &&
-                string.Equals(x.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
-            if (existing >= 0) _documents[existing] = document;
-            else _documents.Add(document);
-            RenderProtoTree();
+            var workspace = _documents.Select(ToSavedProto).ToArray();
+            document = await Task.Run(() => ParseProto(name, sourcePath, content, workspace));
+        }
+        catch (Exception ex)
+        {
+            ProtoErrorTitle.Text = $"Could not load {name}";
+            ProtoErrorDetails.Text = ex.Message;
+            _errorSource = (ex as SchemaException)?.SourceLocation;
+            ShowProtoErrorButton.IsVisible = _errorSource is not null;
+            ProtoErrorNotice.IsVisible = true;
+            SetStatus(ProtoErrorTitle.Text, "ErrorBrush");
+            return;
+        }
+
+        ClearProtoError();
+        var existing = _documents.FindIndex(x => string.Equals(x.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        if (existing >= 0) _documents[existing] = document;
+        else _documents.Add(document);
+        RenderProtoTree();
+        try
+        {
             await SaveStateAsync();
             SetStatus($"Loaded {document.Name} · methods: {document.Methods.Count}", "SuccessBrush");
         }
-        catch (Exception ex) { SetStatus($"Could not load .proto file: {ex.Message}", "ErrorBrush"); }
+        catch (Exception ex) { SetStatus($"Loaded {name}, but could not save workspace: {ex.Message}", "WarningBrush"); }
     }
 
-    private ProtoDocument ParseProto(string name, string? sourcePath, string content)
+    private void ClearProtoError()
     {
-        var cleaned = Regex.Replace(content, @"//.*?$|/\*[\s\S]*?\*/", "", RegexOptions.Multiline);
-        var package = Regex.Match(cleaned, @"\bpackage\s+([\w.]+)\s*;").Groups[1].Value;
-        var messages = new Dictionary<string, ProtoMessage>(StringComparer.Ordinal);
-        var enums = new Dictionary<string, ProtoEnum>(StringComparer.Ordinal);
-
-        foreach (Match enumMatch in Regex.Matches(cleaned, @"enum\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
-        {
-            var values = new Dictionary<int, string>();
-            foreach (Match value in Regex.Matches(enumMatch.Groups[2].Value, @"(\w+)\s*=\s*(-?\d+)\s*;"))
-                values[int.Parse(value.Groups[2].Value)] = value.Groups[1].Value;
-            enums[enumMatch.Groups[1].Value] = new ProtoEnum(enumMatch.Groups[1].Value, values);
-        }
-
-        foreach (var (messageName, messageBody) in ExtractProtoBlocks(cleaned, "message"))
-        {
-            var fields = new List<ProtoField>();
-            foreach (Match map in Regex.Matches(messageBody, @"map\s*<\s*([\w.]+)\s*,\s*([\w.]+)\s*>\s*(\w+)\s*=\s*(\d+)\s*;"))
-                fields.Add(new(int.Parse(map.Groups[4].Value), map.Groups[3].Value, map.Groups[2].Value, false,
-                    MapKeyType: map.Groups[1].Value));
-
-            var oneofByField = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (Match group in Regex.Matches(messageBody, @"oneof\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
-                foreach (Match field in Regex.Matches(group.Groups[2].Value, @"(?:(repeated|optional)\s+)?([\w.]+)\s+(\w+)\s*=\s*(\d+)"))
-                    oneofByField[field.Groups[3].Value] = group.Groups[1].Value;
-
-            var bodyWithoutMaps = Regex.Replace(messageBody, @"map\s*<\s*[\w.]+\s*,\s*[\w.]+\s*>\s*\w+\s*=\s*\d+\s*;", "");
-            var bodyWithoutOneofBraces = Regex.Replace(bodyWithoutMaps, @"oneof\s+\w+\s*\{([^{}]*)\}", "$1", RegexOptions.Singleline);
-            foreach (Match field in Regex.Matches(bodyWithoutOneofBraces, @"(?:(repeated|optional)\s+)?([\w.]+)\s+(\w+)\s*=\s*(\d+)"))
-                fields.Add(new(int.Parse(field.Groups[4].Value), field.Groups[3].Value, field.Groups[2].Value,
-                    field.Groups[1].Value == "repeated", oneofByField.GetValueOrDefault(field.Groups[3].Value),
-                    field.Groups[1].Value == "optional"));
-            fields.Sort((left, right) => left.Number.CompareTo(right.Number));
-            messages[messageName] = new ProtoMessage(messageName, fields);
-        }
-        messages["Timestamp"] = new ProtoMessage("Timestamp", [new(1, "seconds", "int64", false), new(2, "nanos", "int32", false)]);
-        messages.TryAdd("Duration", new ProtoMessage("Duration", [new(1, "seconds", "int64", false), new(2, "nanos", "int32", false)]));
-        messages.TryAdd("Any", new ProtoMessage("Any", [new(1, "type_url", "string", false), new(2, "value", "bytes", false)]));
-        messages.TryAdd("Struct", new ProtoMessage("Struct", [new(1, "fields", "Value", false, MapKeyType: "string")]));
-        messages.TryAdd("Value", new ProtoMessage("Value", [
-            new(1, "null_value", "NullValue", false, "kind"), new(2, "number_value", "double", false, "kind"),
-            new(3, "string_value", "string", false, "kind"), new(4, "bool_value", "bool", false, "kind"),
-            new(5, "struct_value", "Struct", false, "kind"), new(6, "list_value", "ListValue", false, "kind")]));
-        messages.TryAdd("ListValue", new ProtoMessage("ListValue", [new(1, "values", "Value", true)]));
-        foreach (var (wrapperName, wrapperType) in new Dictionary<string, string>
-        {
-            ["DoubleValue"] = "double", ["FloatValue"] = "float", ["Int64Value"] = "int64",
-            ["UInt64Value"] = "uint64", ["Int32Value"] = "int32", ["UInt32Value"] = "uint32",
-            ["BoolValue"] = "bool", ["StringValue"] = "string", ["BytesValue"] = "bytes"
-        })
-            messages.TryAdd(wrapperName, new ProtoMessage(wrapperName, [new(1, "value", wrapperType, false)]));
-        enums.TryAdd("NullValue", new ProtoEnum("NullValue", new Dictionary<int, string> { [0] = "NULL_VALUE" }));
-
-        var methods = new List<ServiceMethod>();
-        foreach (Match serviceMatch in Regex.Matches(cleaned, @"service\s+(\w+)\s*\{([^{}]*)\}", RegexOptions.Singleline))
-        {
-            var service = serviceMatch.Groups[1].Value;
-            foreach (Match method in Regex.Matches(serviceMatch.Groups[2].Value,
-                @"rpc\s+(\w+)\s*\(\s*(stream\s+)?([\w.]+)\s*\)\s*returns\s*\(\s*(stream\s+)?([\w.]+)\s*\)"))
-            {
-                methods.Add(new(service, method.Groups[1].Value, method.Groups[3].Value.Split('.').Last(),
-                    method.Groups[5].Value.Split('.').Last(), method.Groups[2].Success, method.Groups[4].Success));
-            }
-        }
-        return new ProtoDocument(name, sourcePath, content, package, messages, enums, methods);
+        ProtoErrorNotice.IsVisible = false;
+        _errorSource = null;
     }
 
-    private static IEnumerable<(string Name, string Body)> ExtractProtoBlocks(string source, string keyword)
+    private void DismissProtoError_Click(object? sender, RoutedEventArgs e) => ClearProtoError();
+
+    private void ShowProtoError_Click(object? sender, RoutedEventArgs e)
     {
-        var declaration = new Regex($@"\b{Regex.Escape(keyword)}\s+(\w+)\s*\{{", RegexOptions.Singleline);
-        var searchFrom = 0;
-        while (searchFrom < source.Length)
-        {
-            var match = declaration.Match(source, searchFrom);
-            if (!match.Success) yield break;
-            var openingBrace = match.Index + match.Length - 1;
-            var depth = 1;
-            var cursor = openingBrace + 1;
-            for (; cursor < source.Length && depth > 0; cursor++)
-            {
-                if (source[cursor] == '{') depth++;
-                else if (source[cursor] == '}') depth--;
-            }
-            if (depth != 0) yield break;
-            yield return (match.Groups[1].Value, source[(openingBrace + 1)..(cursor - 1)]);
-            searchFrom = cursor;
-        }
+        if (_errorSource is { } source)
+            OpenProtoPreview(ShowProtoErrorButton, source.Name, source.Content, source.Line, source.Column);
     }
 
     private void UpdateFileLabel()
@@ -336,23 +414,15 @@ public partial class MainWindow : Window
             var fileHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4 };
             fileHeader.Children.Add(new TextBlock { Text = "▣", [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("InfoBrush"), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
             fileHeader.Children.Add(new TextBlock { Text = document.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 116 });
-            var preview = new Button
-            {
-                Classes = { "fileAction" }, Tag = document,
-                Content = new PathIcon { Width = 14, Height = 16, Data = Geometry.Parse(
-                    "M3 1H12L17 6V21H3Z M5 3V19H15V8H10V3Z M12 4V6H14Z M7 11H13V12.5H7Z M7 15H13V16.5H7Z") }
-            };
-            ToolTip.SetTip(preview, "View .proto source");
-            Avalonia.Automation.AutomationProperties.SetName(preview, $"View source of {document.Name}");
-            preview.Click += PreviewProto_Click;
-            fileHeader.Children.Add(preview);
-            var remove = new Button { Classes = { "fileAction" }, Content = "×", Tag = document };
-            ToolTip.SetTip(remove, "Remove .proto file");
-            remove.Click += RemoveProto_Click;
-            fileHeader.Children.Add(remove);
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Width = 116 });
+            var fileActions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 1 };
+            fileActions.Children.Add(CreateProtoFileAction(
+                document, PreviewFileIcon, "previewFile", "View .proto source", $"View source of {document.Name}", PreviewProto_Click));
+            fileActions.Children.Add(CreateProtoFileAction(
+                document, TrashIcon, "removeFile", "Remove .proto file", $"Remove {document.Name}", RemoveProto_Click));
+            fileHeader.Children.Add(fileActions);
 
-            var fileNode = new TreeViewItem { Header = fileHeader, IsExpanded = false, Tag = document };
+            var fileNode = new TreeViewItem { Classes = { "protoBranch" }, Header = fileHeader, IsExpanded = false, Tag = document };
             foreach (var group in document.Methods.GroupBy(x => x.Service))
             {
                 var serviceHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
@@ -360,7 +430,7 @@ public partial class MainWindow : Window
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                 serviceHeader.Children.Add(new TextBlock { Text = group.Key, FontSize = 12, FontWeight = FontWeight.SemiBold,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-                var serviceNode = new TreeViewItem { Header = serviceHeader, IsExpanded = false };
+                var serviceNode = new TreeViewItem { Classes = { "protoBranch" }, Header = serviceHeader, IsExpanded = false };
                 foreach (var method in group)
                 {
                     var methodHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
@@ -384,6 +454,44 @@ public partial class MainWindow : Window
         }
         if (_documents.Count == 0)
             ServiceTree.Items.Add(new TextBlock { Text = "Load a .proto file to get started", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush"), Margin = new Avalonia.Thickness(5, 8) });
+    }
+
+    private static void ProtoTree_Tapped(object? sender, TappedEventArgs e)
+    {
+        for (var visual = e.Source as Visual; visual is not null && visual != sender; visual = visual.GetVisualParent())
+        {
+            if (visual is Button) return;
+            if (visual is not TreeViewItem node) continue;
+            if (node.Classes.Contains("protoBranch") && node.ItemCount > 0)
+            {
+                node.IsExpanded = !node.IsExpanded;
+                e.Handled = true;
+            }
+            return;
+        }
+    }
+
+    private static Button CreateProtoFileAction(
+        ProtoDocument document, Geometry icon, string actionClass, string tooltip, string accessibleName, EventHandler<RoutedEventArgs> onClick)
+    {
+        var button = new Button
+        {
+            Classes = { "fileAction", actionClass },
+            Tag = document,
+            Content = new IconPath
+            {
+                Classes = { "fileActionIcon" },
+                Data = icon,
+                Stretch = Stretch.Uniform,
+                StrokeThickness = 1.2,
+                StrokeLineCap = PenLineCap.Round,
+                StrokeJoin = PenLineJoin.Round
+            }
+        };
+        ToolTip.SetTip(button, tooltip);
+        Avalonia.Automation.AutomationProperties.SetName(button, accessibleName);
+        button.Click += onClick;
+        return button;
     }
 
     private void RenderMetadataRows()
@@ -422,31 +530,68 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { Tag: ProtoDocument document } button) return;
         e.Handled = true;
-        _previewOpener = button;
-        ProtoPreviewTitle.Text = document.Name;
-        ProtoSource.Inlines = ProtoSyntax.Highlight(document.Content);
+        OpenProtoPreview(button, document.Name, document.Content);
+    }
+
+    private void OpenProtoPreview(Button opener, string name, string content, int errorLine = 0, int errorColumn = 0)
+    {
+        _previewOpener = opener;
+        ResetProtoSearch(content);
+        ProtoPreviewTitle.Text = errorLine > 0 ? $"{name} · line {errorLine}" : name;
+        if (errorLine > 0 && errorColumn > 0) ProtoPreviewTitle.Text += $", column {errorColumn}";
+        ProtoSource.Inlines = ProtoSyntax.Highlight(content);
+        var lineCount = 0;
+        foreach (var _ in content.AsSpan().EnumerateLines()) lineCount++;
+        ProtoLineNumbers.Text = string.Join("\n", Enumerable.Range(1, lineCount));
+        ProtoErrorLine.IsVisible = false;
+        ProtoErrorColumn.IsVisible = false;
         ProtoSourceScroll.Offset = default;
         ProtoPreview.IsVisible = true;
         ProtoSource.Focus();
+        if (errorLine <= 0) return;
+
+        UpdateLayout();
+        var lines = ProtoSource.TextLayout.TextLines;
+        if (lines.Count == 0) return;
+        var index = Math.Min(errorLine, lines.Count) - 1;
+        var top = lines.Take(index).Sum(line => line.Height);
+        ProtoErrorLine.Margin = new Thickness(0, top, 0, 0);
+        ProtoErrorLine.Height = lines[index].Height;
+        ProtoErrorLine.IsVisible = true;
+        double scrollX = 0;
+        if (errorColumn > 0 && errorLine <= lines.Count)
+        {
+            var line = lines[index];
+            var length = line.Length - line.NewLineLength;
+            var offset = Math.Clamp(errorColumn - 1, 0, length);
+            var hit = new CharacterHit(line.FirstTextSourceIndex + offset);
+            var x = line.GetDistanceFromCharacterHit(hit);
+            var nextX = offset < length ? line.GetDistanceFromCharacterHit(line.GetNextCaretCharacterHit(hit)) : x;
+            var left = Math.Min(x, nextX);
+            ProtoErrorColumn.Margin = new Thickness(left, top, 0, 0);
+            ProtoErrorColumn.Width = Math.Max(2, Math.Abs(nextX - x));
+            ProtoErrorColumn.Height = line.Height;
+            ProtoErrorColumn.IsVisible = true;
+            var targetX = ProtoSource.Bounds.X + left;
+            var viewportWidth = ProtoSourceScroll.Viewport.Width;
+            if (targetX + ProtoErrorColumn.Width >= viewportWidth)
+                scrollX = Math.Max(0, targetX - viewportWidth / 2);
+        }
+        ProtoSourceScroll.Offset = new Vector(scrollX, Math.Max(0, top - ProtoSourceScroll.Viewport.Height / 3));
     }
 
     private void CloseProtoPreview()
     {
         ProtoPreview.IsVisible = false;
+        ResetProtoSearch(null);
         ProtoSource.ClearSelection();
         ProtoSource.Inlines?.Clear();
+        ProtoLineNumbers.Text = null;
         _previewOpener?.Focus();
         _previewOpener = null;
     }
 
     private void CloseProtoPreview_Click(object? sender, RoutedEventArgs e) => CloseProtoPreview();
-
-    private void ProtoPreview_KeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
-    {
-        if (e.Key != Avalonia.Input.Key.Escape) return;
-        e.Handled = true;
-        CloseProtoPreview();
-    }
 
     private async void RemoveProto_Click(object? sender, RoutedEventArgs e)
     {
@@ -458,6 +603,8 @@ public partial class MainWindow : Window
         {
             _selectedDocument = null;
             _selectedMethod = null;
+            JsonFieldOverlay.SetAnnotations(StreamRequestEditor, null);
+            JsonFieldOverlay.SetAnnotations(StreamResponseEditor, null);
             MethodTitle.Text = "Select a method";
             MethodSubtitle.Text = "Load a .proto file to browse its services and methods";
             RequestEditor.Text = "";
@@ -496,7 +643,7 @@ public partial class MainWindow : Window
         InteractiveStreamCheckBox.IsChecked = isDuplex;
         SendStreamMessageButton.IsVisible = isDuplex;
         SendStreamMessageButton.IsEnabled = false;
-        SetStreamingButtonContent(isStreaming ? GetStreamingButtonLabel() : "");
+        UpdateCallButtonContent(isStreaming);
         _streamRequests.Clear();
         if (bound.Method.ClientStreaming) _streamRequests.Add(mockRequest);
         _selectedStreamRequest = 0;
@@ -504,6 +651,8 @@ public partial class MainWindow : Window
         _streamResponses.Clear();
         _selectedStreamResponse = 0;
         StreamResponseEditor.Text = "";
+        UpdateJsonAnnotations(RequestEditor, response: false);
+        UpdateJsonAnnotations(StreamRequestEditor, response: false);
         StreamResponseCount.Text = "0 messages";
         StreamRequestHint.Text = bound.Method.ClientStreaming
             ? "Each tab is one message sent to the server"
@@ -579,18 +728,37 @@ public partial class MainWindow : Window
     {
         if (_selectedMethod is not { ClientStreaming: true, ServerStreaming: true }) return;
         SendStreamMessageButton.IsVisible = InteractiveStreamCheckBox.IsChecked == true;
-        CallButton.Content = new TextBlock { Text = GetStreamingButtonLabel(), FontWeight = FontWeight.SemiBold };
+        UpdateCallButtonContent(isStreaming: true);
     }
 
-    private string GetStreamingButtonLabel() => _activeDuplexSession is not null
-        ? "Finish stream"
-        : _selectedMethod is { ClientStreaming: true, ServerStreaming: true } && InteractiveStreamCheckBox.IsChecked == true
-            ? "Open stream" : "Start stream";
-
-    private void SetStreamingButtonContent(string label)
+    private void UpdateCallButtonContent(bool isStreaming)
     {
-        if (string.IsNullOrEmpty(label)) CallButton.Content = _callButtonDefaultContent;
-        else CallButton.Content = new TextBlock { Text = label, FontWeight = FontWeight.SemiBold };
+        if (!isStreaming)
+        {
+            CallButton.Content = _callButtonDefaultContent;
+            return;
+        }
+
+        var streamOpen = _activeDuplexSession is not null;
+        var interactive = _selectedMethod is { ClientStreaming: true, ServerStreaming: true }
+            && InteractiveStreamCheckBox.IsChecked == true;
+        if (!streamOpen && !interactive)
+        {
+            CallButton.Content = "Start stream";
+            return;
+        }
+
+        CallButton.Content = new StackPanel
+        {
+            Classes = { "inline" },
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = streamOpen ? "■" : "▶" },
+                new TextBlock { Text = streamOpen ? "Finish stream" : "Open stream" }
+            }
+        };
     }
 
     private async void SendStreamMessage_Click(object? sender, RoutedEventArgs e)
@@ -712,31 +880,30 @@ public partial class MainWindow : Window
     private object? CreateMock(ProtoDocument document, string type, HashSet<string> path, int variant = 0)
     {
         type = type.TrimStart('.');
-        if (type.EndsWith("Timestamp", StringComparison.Ordinal))
+        if (type == "google.protobuf.Timestamp")
             return new Dictionary<string, object?> { ["seconds"] = variant == 0 ? 1 : variant, ["nanos"] = 0 };
-        type = type.Split('.').Last();
-        if (type == "Duration") return variant == 2 ? "2.5s" : "1.25s";
-        if (type == "Any")
+        if (type == "google.protobuf.Duration") return variant == 2 ? "2.5s" : "1.25s";
+        if (type == "google.protobuf.Any")
         {
-            var payloadType = document.Messages.ContainsKey("AnyPayload") ? "AnyPayload" : "StringValue";
-            var payload = payloadType == "AnyPayload"
-                ? (Dictionary<string, object?>)CreateMock(document, payloadType, path, variant)!
-                : new Dictionary<string, object?> { ["value"] = "example" };
-            var packagePrefix = payloadType == "AnyPayload" && !string.IsNullOrEmpty(document.Package) ? document.Package + "." :
-                payloadType == "AnyPayload" ? "" : "google.protobuf.";
-            var any = new Dictionary<string, object?> { ["@type"] = $"type.googleapis.com/{packagePrefix}{payloadType}" };
-            if (payloadType == "StringValue") any["value"] = payload["value"];
+            var payloadType = string.IsNullOrEmpty(document.Package) ? "AnyPayload" : document.Package + ".AnyPayload";
+            var any = new Dictionary<string, object?>();
+            if (!document.Messages.ContainsKey(payloadType)) payloadType = "google.protobuf.StringValue";
+            any["@type"] = $"type.googleapis.com/{payloadType}";
+            var payload = payloadType == "google.protobuf.StringValue"
+                ? new Dictionary<string, object?> { ["value"] = "example" }
+                : (Dictionary<string, object?>)CreateMock(document, payloadType, path, variant)!;
+            if (payloadType == "google.protobuf.StringValue") any["value"] = payload["value"];
             else foreach (var item in payload) any[item.Key] = item.Value;
             return any;
         }
-        if (type == "Struct") return new Dictionary<string, object?>
+        if (type == "google.protobuf.Struct") return new Dictionary<string, object?>
         {
             ["message"] = variant == 2 ? "example2" : "example1",
             ["enabled"] = true,
             ["items"] = new object?[] { "first", 2 }
         };
-        if (type == "Value") return "example";
-        if (type == "ListValue") return new object?[] { "example1", 2, true };
+        if (type == "google.protobuf.Value") return "example";
+        if (type == "google.protobuf.ListValue") return new object?[] { "example1", 2, true };
         if (GrpcWireCodec.TryGetWrapperValueType(type, out var wrapperValueType))
         {
             var mock = MockScalar(wrapperValueType, variant);
@@ -764,9 +931,9 @@ public partial class MainWindow : Window
                 }
                 : field.Repeated
                 ? new[] { CreateMock(document, field.Type, path, 1), CreateMock(document, field.Type, path, 2) }
-                : type == "ErrorRequest" && field.Name == "status_code"
+                : (type == "ErrorRequest" || type.EndsWith(".ErrorRequest", StringComparison.Ordinal)) && field.Name == "status_code"
                     ? "Unavailable"
-                : type == "ErrorRequest" && field.Name == "message"
+                : (type == "ErrorRequest" || type.EndsWith(".ErrorRequest", StringComparison.Ordinal)) && field.Name == "message"
                     ? "Simulated error from the test service."
                 : field.Name is "request_id" or "correlation_id"
                     ? Guid.NewGuid().ToString()
@@ -830,9 +997,15 @@ public partial class MainWindow : Window
             ResponseHint.Text = "· request in progress";
         }
         SetStatus($"Calling {_selectedMethod.Service}/{_selectedMethod.Name}…", "WarningBrush");
+        var startedAt = Stopwatch.GetTimestamp();
+        NormalizeAddressInput();
+        var address = GetServerAddress();
+        var certificate = UsesTls(address) ? _serverCertificate?.DataBase64 : null;
         try
         {
-            if (isStreaming) await CallStreamingAsync();
+            if (string.IsNullOrWhiteSpace(AddressBox.Text))
+                throw new InvalidDataException("Enter a server address, for example localhost:50051.");
+            if (isStreaming) await CallStreamingAsync(startedAt, address, certificate);
             else
             {
                 using var json = JsonDocument.Parse(RequestEditor.Text ?? "{}");
@@ -842,17 +1015,15 @@ public partial class MainWindow : Window
                 var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, _selectedDocument.Enums);
                 var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
                     .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-                var result = await GrpcTransport.CallAsync(AddressBox.Text ?? "", _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, _serverCertificate?.DataBase64);
+                var result = await GrpcTransport.CallAsync(address, _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, certificate);
                 ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
                 ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
-                SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name}", "SuccessBrush");
+                SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
             }
         }
         catch (Exception ex)
         {
-            var message = ex is RpcException rpc
-                ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}"
-                : ex.Message;
+            var message = FormatCallError(ex, address);
             if (isStreaming)
             {
                 StreamResponseEditor.Text = message;
@@ -868,7 +1039,7 @@ public partial class MainWindow : Window
         finally
         {
             progressRing.Stop();
-            CallButton.Content = isStreaming ? new TextBlock { Text = GetStreamingButtonLabel(), FontWeight = FontWeight.SemiBold } : _callButtonDefaultContent;
+            UpdateCallButtonContent(isStreaming);
             CallButton.IsEnabled = true;
             if (_activeDuplexSession is not null) SendStreamMessageButton.IsEnabled = true;
         }
@@ -880,12 +1051,12 @@ public partial class MainWindow : Window
         if (session is null) return;
         CallButton.IsEnabled = false;
         SendStreamMessageButton.IsEnabled = false;
-        CallButton.Content = new TextBlock { Text = "Finishing...", FontWeight = FontWeight.SemiBold };
+        CallButton.Content = "Finishing...";
         try
         {
             await session.CompleteAsync();
             StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
-            SetStatus($"Streaming completed · {_selectedMethod?.Service}/{_selectedMethod?.Name}", "SuccessBrush");
+            SetStatus($"Streaming completed · {_selectedMethod?.Service}/{_selectedMethod?.Name} · {FormatCallDuration(_duplexStartedAt)}", "SuccessBrush");
         }
         catch (Exception ex)
         {
@@ -901,28 +1072,27 @@ public partial class MainWindow : Window
             ServiceTree.IsEnabled = true;
             InteractiveStreamCheckBox.IsEnabled = true;
             SendStreamMessageButton.IsEnabled = false;
-            CallButton.Content = new TextBlock { Text = GetStreamingButtonLabel(), FontWeight = FontWeight.SemiBold };
+            UpdateCallButtonContent(isStreaming: true);
             CallButton.IsEnabled = true;
         }
     }
 
-    private async Task CallStreamingAsync()
+    private async Task CallStreamingAsync(long startedAt, string address, string? certificate)
     {
         if (_selectedDocument is null || _selectedMethod is null) return;
         var messages = _selectedDocument.Messages;
         if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
         if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
         var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key)).Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-        var address = AddressBox.Text ?? "";
         var package = _selectedDocument.Package;
         var method = _selectedMethod;
-        var certificate = _serverCertificate?.DataBase64;
         var enums = _selectedDocument.Enums;
 
         if (method.ClientStreaming && method.ServerStreaming && InteractiveStreamCheckBox.IsChecked == true)
         {
             _activeDuplexSession = GrpcStreamingTransport.StartInteractiveDuplexStreaming(address, package, method, metadata, certificate,
                 frame => AppendStreamResponseAsync(frame, output, messages, enums));
+            _duplexStartedAt = startedAt;
             ServiceTree.IsEnabled = false;
             InteractiveStreamCheckBox.IsEnabled = false;
             SendStreamMessageButton.IsEnabled = true;
@@ -951,8 +1121,17 @@ public partial class MainWindow : Window
                     frame => AppendStreamResponseAsync(frame, output, messages, enums));
             }
         }
-        SetStatus($"Streaming completed · {method.Service}/{method.Name}", "SuccessBrush");
+        SetStatus($"Streaming completed · {method.Service}/{method.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
         StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
+    }
+
+    private static string FormatCallDuration(long startedAt)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(startedAt);
+        if (elapsed.TotalMilliseconds < 1) return "<1 ms";
+        return elapsed.TotalSeconds < 1
+            ? $"{(int)elapsed.TotalMilliseconds} ms"
+            : $"{elapsed.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)} s";
     }
 
     private static byte[] EncodeStreamRequest(string? jsonText, ProtoMessage input,
@@ -963,7 +1142,54 @@ public partial class MainWindow : Window
     }
 
     private void AddressBox_TextChanged(object? sender, TextChangedEventArgs e)
-        => ScheduleStateSave();
+    {
+        NormalizeAddressInput();
+        UpdateCertificateUi();
+        ScheduleStateSave();
+    }
+
+    private static bool UsesTls(string? address) =>
+        address?.TrimStart().StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
+
+    private void NormalizeAddressInput()
+    {
+        var address = AddressBox.Text?.Trim() ?? "";
+        var tls = UsesTls(address);
+        if (!tls && !address.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return;
+
+        var authority = address[(tls ? "https://".Length : "http://".Length)..];
+        var suffix = authority.IndexOfAny(['/', '?', '#']);
+        if (suffix >= 0) authority = authority[..suffix];
+        AddressBox.Text = authority[(authority.LastIndexOf('@') + 1)..];
+        AddressTlsSwitch.IsChecked = tls;
+    }
+
+    private string GetServerAddress()
+    {
+        var scheme = AddressTlsSwitch.IsChecked == true ? "https://" : "http://";
+        return scheme + AddressBox.Text?.Trim();
+    }
+
+    private void AddressTlsSwitch_Changed(object? sender, RoutedEventArgs e)
+    {
+        UpdateCertificateUi();
+        ScheduleStateSave();
+    }
+
+    private static string FormatCallError(Exception error, string? address)
+    {
+        var rpc = error as RpcException;
+        var message = rpc is null ? error.Message : $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}";
+        if (UsesTls(address) || string.IsNullOrWhiteSpace(address)) return message;
+
+        for (var cause = rpc?.Status.DebugException ?? error; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse or HttpRequestError.HttpProtocolError }
+                or HttpIOException { HttpRequestError: HttpRequestError.InvalidResponse or HttpRequestError.HttpProtocolError })
+                return "HTTP/2 handshake failed. If the server requires TLS, switch the address mode to TLS.";
+        }
+        return message;
+    }
 
     private void ScheduleStateSave()
     {
@@ -994,9 +1220,10 @@ public partial class MainWindow : Window
             Directory.CreateDirectory(directory);
             var state = new AppState
             {
-                Address = AddressBox.Text ?? "localhost:50051",
+                Address = GetServerAddress(),
                 Theme = _isLightTheme ? "Light" : "Dark",
-                Protos = _documents.Select(x => new SavedProto { Name = x.Name, SourcePath = x.SourcePath, Content = x.Content }).ToList(),
+                StackEditors = _stackEditors,
+                Protos = _documents.Select(ToSavedProto).ToList(),
                 Metadata = _metadata.ToList(),
                 ServerCertificate = _serverCertificate
             };
@@ -1014,13 +1241,15 @@ public partial class MainWindow : Window
     }
 
     private sealed record ProtoDocument(string Name, string? SourcePath, string Content, string Package,
-        Dictionary<string, ProtoMessage> Messages, Dictionary<string, ProtoEnum> Enums, List<ServiceMethod> Methods);
+        Dictionary<string, ProtoMessage> Messages, Dictionary<string, ProtoEnum> Enums, List<ServiceMethod> Methods,
+        Dictionary<string, string> Imports);
     private sealed record BoundMethod(ProtoDocument Document, ServiceMethod Method);
     private sealed class AppState
     {
         public AppState() { }
         public string Address { get; set; } = "localhost:50051";
         public string Theme { get; set; } = "Dark";
+        public bool StackEditors { get; set; }
         public List<SavedProto> Protos { get; set; } = [];
         public List<MetadataEntry> Metadata { get; set; } = [];
         public SavedCertificate? ServerCertificate { get; set; }
@@ -1031,6 +1260,7 @@ public partial class MainWindow : Window
         public string Name { get; set; } = "";
         public string? SourcePath { get; set; }
         public string Content { get; set; } = "";
+        public Dictionary<string, string>? Imports { get; set; }
     }
     private sealed class MetadataEntry
     {
@@ -1077,6 +1307,8 @@ public partial class MainWindow : Window
         public SavedCertificate() { }
         public string Name { get; set; } = "";
         public string DataBase64 { get; set; } = "";
+        [JsonIgnore]
+        public string Details { get; set; } = "";
     }
 
     private const string SampleProto = """

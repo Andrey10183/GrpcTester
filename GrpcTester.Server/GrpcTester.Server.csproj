@@ -10,6 +10,9 @@
     <PackageReference Include="Google.Protobuf" Version="3.29.3" />
   </ItemGroup>
   <ItemGroup>
+    <Protobuf Include="Protos\ImportExample\a.proto" ProtoRoot="Protos\ImportExample"
+              AdditionalImportDirs="Protos\ImportExample\Types" GrpcServices="Server" />
+    <Protobuf Include="Protos\ImportExample\Types\b.proto" ProtoRoot="Protos\ImportExample\Types" GrpcServices="None" />
     <Protobuf Include="Protos\test_services.proto" GrpcServices="Server" />
   </ItemGroup>
 </Project>

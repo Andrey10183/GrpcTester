@@ -2,10 +2,10 @@
   <Application.Resources>
     <ResourceDictionary>
       <SolidColorBrush x:Key="TextOnAccentBrush" Color="White"/>
+      <Bitmap x:Key="BrandImage">avares://GrpcTester/Assets/Branding/app-icon-square-g.png</Bitmap>
+      <WindowIcon x:Key="BrandWindowIcon">avares://GrpcTester/Assets/Branding/app-icon-square-g.png</WindowIcon>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
-          <Bitmap x:Key="BrandImage">avares://GrpcTester/Assets/Branding/app-icon-dark.png</Bitmap>
-          <WindowIcon x:Key="BrandWindowIcon">avares://GrpcTester/Assets/Branding/app-icon-dark.png</WindowIcon>
           <Color x:Key="CanvasColor">#0D1117</Color>
           <SolidColorBrush x:Key="CanvasBrush" Color="{StaticResource CanvasColor}"/>
           <SolidColorBrush x:Key="PanelBrush" Color="#10151C"/>
@@ -17,7 +17,11 @@
           <SolidColorBrush x:Key="SecondaryTextBrush" Color="#8B949E"/>
           <SolidColorBrush x:Key="HintBrush" Color="#959EA9"/>
           <SolidColorBrush x:Key="InfoBrush" Color="#58A6FF"/>
+          <SolidColorBrush x:Key="TealAccentBrush" Color="#4DD8C5"/>
           <SolidColorBrush x:Key="SyntaxLiteralBrush" Color="#D2A8FF"/>
+          <SolidColorBrush x:Key="ProtoMessageNameBrush" Color="#52D4DA"/>
+          <SolidColorBrush x:Key="ProtoServiceNameBrush" Color="#FFA9C9"/>
+          <SolidColorBrush x:Key="ProtoMethodNameBrush" Color="#F0CB70"/>
           <SolidColorBrush x:Key="ServiceBrush" Color="#F0883E"/>
           <SolidColorBrush x:Key="SuccessBrush" Color="#3FB950"/>
           <SolidColorBrush x:Key="WarningBrush" Color="#D29922"/>
@@ -26,8 +30,6 @@
           <SolidColorBrush x:Key="SendBrush" Color="#238636"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
-          <Bitmap x:Key="BrandImage">avares://GrpcTester/Assets/Branding/app-icon.png</Bitmap>
-          <WindowIcon x:Key="BrandWindowIcon">avares://GrpcTester/Assets/Branding/app-icon.png</WindowIcon>
           <Color x:Key="CanvasColor">#F6F8FA</Color>
           <SolidColorBrush x:Key="CanvasBrush" Color="{StaticResource CanvasColor}"/>
           <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF"/>
@@ -39,7 +41,11 @@
           <SolidColorBrush x:Key="SecondaryTextBrush" Color="#57606A"/>
           <SolidColorBrush x:Key="HintBrush" Color="#55616D"/>
           <SolidColorBrush x:Key="InfoBrush" Color="#095DB5"/>
+          <SolidColorBrush x:Key="TealAccentBrush" Color="#08796E"/>
           <SolidColorBrush x:Key="SyntaxLiteralBrush" Color="#6639A6"/>
+          <SolidColorBrush x:Key="ProtoMessageNameBrush" Color="#006973"/>
+          <SolidColorBrush x:Key="ProtoServiceNameBrush" Color="#A53868"/>
+          <SolidColorBrush x:Key="ProtoMethodNameBrush" Color="#785600"/>
           <SolidColorBrush x:Key="ServiceBrush" Color="#963F09"/>
           <SolidColorBrush x:Key="SuccessBrush" Color="#176D30"/>
           <SolidColorBrush x:Key="WarningBrush" Color="#805600"/>

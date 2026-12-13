@@ -1,0 +1,7 @@
+syntax = "proto3";
+
+import "missing/address.proto";
+
+message User {
+  string name = 1;
+}

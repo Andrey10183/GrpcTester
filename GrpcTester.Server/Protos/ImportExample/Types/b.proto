@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package grpc_tester.import_types;
+option csharp_namespace = "GrpcTester.Server.ImportExample";
+
+message EchoRequest {
+  string text = 1;
+}
+
+message EchoResponse {
+  string text = 1;
+  int32 length = 2;
+}

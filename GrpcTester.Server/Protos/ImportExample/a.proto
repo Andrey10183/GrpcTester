@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package grpc_tester.import_example;
+option csharp_namespace = "GrpcTester.Server.ImportExample";
+
+import "b.proto";
+
+service ImportExampleService {
+  rpc Echo(grpc_tester.import_types.EchoRequest) returns (grpc_tester.import_types.EchoResponse);
+}

@@ -9,10 +9,49 @@ import "google/protobuf/any.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/wrappers.proto";
 
+message CertificateCheckRequest {
+  string message = 1;
+}
+
+message CertificateCheckResponse {
+  string message = 1;
+  string protocol = 2;
+  bool tls = 3;
+}
+
+service CertificateTestService {
+  rpc Check(CertificateCheckRequest) returns (CertificateCheckResponse);
+}
+
 message EchoRequest { string text = 1; string correlation_id = 2; }
 message EchoResponse { string text = 1; string correlation_id = 2; int32 length = 3; }
 message TimeRequest { string time_zone = 1; }
 message TimeResponse { google.protobuf.Timestamp utc_time = 1; string time_zone = 2; string formatted = 3; }
+message ConvertTimeRequest {
+  google.protobuf.Timestamp utc_time = 1;
+}
+
+message CityTime {
+  string city = 1;
+  string time_zone = 2;
+  string local_time = 3;
+}
+
+message ConvertTimeResponse {
+  google.protobuf.Timestamp utc_time = 1;
+  repeated CityTime cities = 2;
+}
+
+message TimestampBatch {
+  google.protobuf.Timestamp start_time = 1;
+  google.protobuf.Timestamp end_time = 2;
+  repeated google.protobuf.Timestamp checkpoints = 3;
+}
+
+service TimeZoneService {
+  rpc Convert(ConvertTimeRequest) returns (ConvertTimeResponse);
+  rpc EchoTimestamps(TimestampBatch) returns (TimestampBatch);
+}
 message SumRequest { repeated int32 values = 1; }
 message SumResponse { int32 sum = 1; int32 count = 2; double average = 3; }
 

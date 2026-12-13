@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <ApplicationIcon>Assets/Branding/app-icon.ico</ApplicationIcon>
+    <ApplicationIcon>Assets/Branding/app-icon-square-g.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0</TargetFramework>
     <Version>0.1.0</Version>
@@ -17,10 +17,10 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.8" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.8" />
     <PackageReference Include="Grpc.Net.Client" Version="2.67.0" />
+    <PackageReference Include="protobuf-net.Reflection" Version="3.4.40" />
   </ItemGroup>
   <ItemGroup>
-    <AvaloniaResource Include="Assets/Branding/app-icon.png" />
-    <AvaloniaResource Include="Assets/Branding/app-icon-dark.png" />
+    <AvaloniaResource Include="Assets/Branding/app-icon-square-g.png" />
     <Compile Remove="GrpcTester.Server/**/*.cs" />
     <None Remove="GrpcTester.Server/**/*" />
   </ItemGroup>

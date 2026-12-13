@@ -1,9 +1,15 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:GrpcTester" x:Class="GrpcTester.MainWindow" Title="gRPC Tester" Icon="{DynamicResource BrandWindowIcon}" Width="1320" Height="820" MinWidth="980" MinHeight="640" Foreground="{DynamicResource TextBrush}" Background="{DynamicResource CanvasBrush}">
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:GrpcTester" xmlns:converters="using:Avalonia.Data.Converters"
+        x:Class="GrpcTester.MainWindow" Title="gRPC Tester" Icon="{DynamicResource BrandWindowIcon}" Width="1320" Height="820"
+        MinWidth="980" MinHeight="640" Foreground="{DynamicResource TextBrush}" Background="{DynamicResource CanvasBrush}">
   <Window.Styles>
     <Style Selector="Button"><Setter Property="Background" Value="{DynamicResource ControlBrush}"/><Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="12,8"/><Setter Property="CornerRadius" Value="6"/></Style>
     <Style Selector="TextBox"><Setter Property="Background" Value="{DynamicResource CanvasBrush}"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,8"/><Setter Property="CornerRadius" Value="5"/></Style>
     <Style Selector="TreeView"><Setter Property="Background" Value="{DynamicResource PanelBrush}"/><Setter Property="BorderThickness" Value="0"/></Style>
     <Style Selector="TreeViewItem"><Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/></Style>
+    <Style Selector="TreeViewItem.protoBranch /template/ Grid#PART_Header">
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
     <Style Selector="TextBlock.sectionLabel">
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
@@ -18,6 +24,38 @@
     <Style Selector="StackPanel.editorHeading > TextBlock, StackPanel.inline > TextBlock">
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
+    <Style Selector="Image.brandMark">
+      <Setter Property="Width" Value="40"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Stretch" Value="Uniform"/>
+    </Style>
+    <Style Selector="TextBox.addressEditor">
+      <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBrush}"/>
+      <Setter Property="SelectionForegroundBrush" Value="{DynamicResource TextOnAccentBrush}"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                  BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}">
+            <Grid>
+              <TextBlock Text="{TemplateBinding Watermark}" Foreground="{DynamicResource HintBrush}"
+                         VerticalAlignment="{TemplateBinding VerticalContentAlignment}" IsHitTestVisible="False"
+                         IsVisible="{Binding Text, RelativeSource={RelativeSource TemplatedParent},
+                                             Converter={x:Static converters:StringConverters.IsNullOrEmpty}}"/>
+              <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                <local:AddressTextPresenter Name="PART_TextPresenter" Text="{TemplateBinding Text, Mode=TwoWay}"
+                                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                            CaretIndex="{TemplateBinding CaretIndex}" CaretBrush="{TemplateBinding CaretBrush}"
+                                            CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                            SelectionStart="{TemplateBinding SelectionStart}" SelectionEnd="{TemplateBinding SelectionEnd}"
+                                            SelectionBrush="{TemplateBinding SelectionBrush}"
+                                            SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"/>
+              </ScrollViewer>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
     <Style Selector="TextBox.jsonEditor">
       <Setter Property="FontFamily" Value="Cascadia Code,Consolas,monospace"/>
       <Setter Property="FontSize" Value="13"/>
@@ -31,16 +69,76 @@
       <Setter Property="Template">
         <ControlTemplate>
           <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-            <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <Grid>
+              <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
               <local:JsonTextPresenter Name="PART_TextPresenter" VerticalAlignment="Top"
                                        Text="{TemplateBinding Text, Mode=TwoWay}" CaretIndex="{TemplateBinding CaretIndex}"
                                        CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}" CaretBrush="{TemplateBinding CaretBrush}"
                                        SelectionStart="{TemplateBinding SelectionStart}" SelectionEnd="{TemplateBinding SelectionEnd}"
                                        SelectionBrush="{TemplateBinding SelectionBrush}" SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"/>
-            </ScrollViewer>
+              </ScrollViewer>
+              <local:JsonFieldOverlay IsHitTestVisible="False"
+                                      EditRequested="JsonBadge_EditRequested"
+                                      Presenter="{Binding ElementName=PART_TextPresenter}"
+                                      Scroll="{Binding ElementName=PART_ScrollViewer}"
+                                      local:JsonFieldOverlay.Annotations="{TemplateBinding (local:JsonFieldOverlay.Annotations)}"/>
+            </Grid>
           </Border>
         </ControlTemplate>
       </Setter>
+    </Style>
+    <Style Selector="Border.timeControls">
+      <Setter Property="Background" Value="{DynamicResource CanvasBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Padding" Value="10"/>
+    </Style>
+    <Style Selector="NumericUpDown.timePart">
+      <Setter Property="Minimum" Value="0"/>
+      <Setter Property="Maximum" Value="59"/>
+      <Setter Property="FormatString" Value="00"/>
+      <Setter Property="ParsingNumberStyle" Value="None"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="NumericUpDown.timestampPart">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="4,2"/>
+      <Setter Property="TextAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="NumericUpDown.timestampPart /template/ ButtonSpinner#PART_Spinner">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource CanvasBrush}"
+                  BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+            <Grid ColumnDefinitions="*,Auto">
+              <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"/>
+              <Grid Grid.Column="1" RowDefinitions="*,*" Width="22" IsVisible="{TemplateBinding ShowButtonSpinner}">
+                <RepeatButton Name="PART_IncreaseButton" Focusable="False" Padding="0" MinWidth="0" MinHeight="0"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                              CornerRadius="0,3,0,0" BorderThickness="1,0,0,0" AutomationProperties.Name="Increase">
+                  <PathIcon Width="9" Height="5" Data="M0,4 L4.5,0 L9,4 L8,5 L4.5,2 L1,5 Z"/>
+                </RepeatButton>
+                <RepeatButton Grid.Row="1" Name="PART_DecreaseButton" Focusable="False" Padding="0" MinWidth="0" MinHeight="0"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                              CornerRadius="0,0,3,0" BorderThickness="1,1,0,0" AutomationProperties.Name="Decrease">
+                  <PathIcon Width="9" Height="5" Data="M0,1 L4.5,5 L9,1 L8,0 L4.5,3 L1,0 Z"/>
+                </RepeatButton>
+              </Grid>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="CalendarDatePicker.timestampDate">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="8,4"/>
     </Style>
     <Style Selector="Button.toolbarAction">
       <Setter Property="Height" Value="36"/>
@@ -48,26 +146,112 @@
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
     </Style>
+    <Style Selector="GridSplitter.editorDivider">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Cursor" Value="SizeWestEast"/>
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}">
+            <Border Name="PART_Grip" Width="2" Height="28" CornerRadius="1"
+                    Background="{DynamicResource SecondaryTextBrush}" Opacity="0.55"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="GridSplitter.editorDivider.stacked">
+      <Setter Property="Cursor" Value="SizeNorthSouth"/>
+    </Style>
+    <Style Selector="GridSplitter.editorDivider.stacked /template/ Border#PART_Grip">
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="2"/>
+    </Style>
+    <Style Selector="GridSplitter.editorDivider:pointerover /template/ Border#PART_Grip,
+                     GridSplitter.editorDivider:focus-visible /template/ Border#PART_Grip">
+      <Setter Property="Background" Value="{DynamicResource TealAccentBrush}"/>
+      <Setter Property="Opacity" Value="1"/>
+    </Style>
     <Style Selector="WrapPanel.streamActions > :is(Control)">
       <Setter Property="Margin" Value="0,4,8,0"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.fileAction">
-      <Setter Property="Width" Value="26"/>
-      <Setter Property="Height" Value="26"/>
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="28"/>
       <Setter Property="Padding" Value="0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
       <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
       <Setter Property="BorderThickness" Value="0"/>
     </Style>
+    <Style Selector="Path.fileActionIcon">
+      <Setter Property="Width" Value="11"/>
+      <Setter Property="Height" Value="11"/>
+      <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.fileAction.previewFile:pointerover Path.fileActionIcon">
+      <Setter Property="Stroke" Value="{DynamicResource TealAccentBrush}"/>
+    </Style>
+    <Style Selector="Button.fileAction.removeFile:pointerover Path.fileActionIcon">
+      <Setter Property="Stroke" Value="{DynamicResource ErrorBrush}"/>
+    </Style>
   </Window.Styles>
   <Grid RowDefinitions="56,*" ColumnDefinitions="260,*" Background="{DynamicResource CanvasBrush}">
     <Border Grid.Row="0" Grid.ColumnSpan="2" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource CanvasBrush}">
-      <Grid ColumnDefinitions="260,*,Auto" Margin="16,0,24,0">
-        <StackPanel Classes="inline" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><Image Source="{DynamicResource BrandImage}" Width="28" Height="28" Stretch="Uniform"/><TextBlock Text="gRPC Tester" FontSize="16" FontWeight="SemiBold"/><Border Background="{DynamicResource DividerBrush}" CornerRadius="4" Padding="6,3" VerticalAlignment="Center"><TextBlock Text="CONCEPT" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}"/></Border></StackPanel>
-        <Button Grid.Column="2" Name="SettingsButton" Content="⚙" FontSize="17" Padding="8,4" ToolTip.Tip="Settings" AutomationProperties.Name="Settings" Click="Settings_Click"/>
+      <Grid ColumnDefinitions="2*,*">
+        <Viewbox Grid.Column="1" Name="HeaderCircuit" Stretch="Fill" Height="48" VerticalAlignment="Center" IsHitTestVisible="False">
+          <Canvas Width="432" Height="48">
+            <Canvas.OpacityMask>
+              <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+                <GradientStop Offset="0" Color="Transparent"/>
+                <GradientStop Offset="0.16" Color="#AAFFFFFF"/>
+                <GradientStop Offset="0.35" Color="#E6FFFFFF"/>
+                <GradientStop Offset="0.83" Color="#E6FFFFFF"/>
+                <GradientStop Offset="1" Color="Transparent"/>
+              </LinearGradientBrush>
+            </Canvas.OpacityMask>
+            <Path StrokeThickness="1.25" StrokeLineCap="Round" StrokeJoin="Round"
+                  Data="M0 5 H64 L72 13 H122 L132 3 H206 L214 11 H266 L273 4 H356 L363 11 H432
+                        M18 14 H53 L62 23 H117 L128 12 H173 L181 20 H232 L241 11 H259
+                        M0 29 H34 L45 40 H101 L113 28 H141 L153 16 H167
+                        M38 46 H132 L145 33 H187 L199 21 H222
+                        M91 7 H106 L113 14 H120
+                        M154 42 H208 L219 31 H247 L255 23 H299 L309 13 H349 L361 25 H432
+                        M211 46 H251 L260 37 H294 L307 24 H343
+                        M254 16 H285 L291 10 H308
+                        M274 46 H322 L330 38 H374 L382 30 H432
+                        M319 32 H355 L367 44 H403 L409 38 H432
+                        M133 28 A2.8 2.8 0 1 1 127.4 28 A2.8 2.8 0 1 1 133 28
+                        M261.8 11 A2.8 2.8 0 1 1 256.2 11 A2.8 2.8 0 1 1 261.8 11
+                        M169.8 16 A2.8 2.8 0 1 1 164.2 16 A2.8 2.8 0 1 1 169.8 16
+                        M224.8 21 A2.8 2.8 0 1 1 219.2 21 A2.8 2.8 0 1 1 224.8 21
+                        M345.8 24 A2.8 2.8 0 1 1 340.2 24 A2.8 2.8 0 1 1 345.8 24
+                        M310.8 10 A2.8 2.8 0 1 1 305.2 10 A2.8 2.8 0 1 1 310.8 10
+                        M321.8 32 A2.8 2.8 0 1 1 316.2 32 A2.8 2.8 0 1 1 321.8 32">
+              <Path.Stroke>
+                <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+                  <GradientStop Offset="0" Color="#DF5368"/>
+                  <GradientStop Offset="0.2" Color="#E99146"/>
+                  <GradientStop Offset="0.35" Color="#DAB44D"/>
+                  <GradientStop Offset="0.5" Color="#5BBF6C"/>
+                  <GradientStop Offset="0.65" Color="#2ABAB9"/>
+                  <GradientStop Offset="0.8" Color="#4B8BEC"/>
+                  <GradientStop Offset="1" Color="#A77AEF"/>
+                </LinearGradientBrush>
+              </Path.Stroke>
+            </Path>
+          </Canvas>
+        </Viewbox>
+        <StackPanel Classes="inline" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="16,0,0,0">
+          <Image Classes="brandMark" Source="{DynamicResource BrandImage}"/>
+          <TextBlock Text="gRPC Tester" FontSize="16" FontWeight="SemiBold"/>
+        </StackPanel>
+        <Button Grid.Column="1" Name="SettingsButton" Content="⚙" FontSize="17" Padding="8,4" HorizontalAlignment="Right"
+                Margin="0,0,24,0" ToolTip.Tip="Settings" AutomationProperties.Name="Settings" Click="Settings_Click"/>
       </Grid>
     </Border>
     <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
@@ -82,11 +266,41 @@
       <StackPanel Spacing="4"><TextBlock Text="REQUEST" Classes="sectionLabel"/><TextBlock Name="MethodTitle" Text="Select a method" FontSize="22" FontWeight="SemiBold"/><TextBlock Name="MethodSubtitle" Text="Load a .proto file to browse its services and methods" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12"/></StackPanel>
       <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,16,0,12" ClipToBounds="True">
        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,4,8,4">
-        <Border Background="{DynamicResource ControlBrush}" CornerRadius="5,0,0,5" Padding="12,9"><TextBlock Text="gRPC / TLS" FontSize="12" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Center"/></Border>
-        <TextBox Grid.Column="1" Name="AddressBox" VerticalContentAlignment="Center" Text="localhost:50051" Watermark="host:port" CornerRadius="0" BorderThickness="0" Background="Transparent"/>
-        <Button Grid.Column="2" Name="CertificateButton" Width="150" Click="AddCertificate_Click" Margin="8,0,0,0" Classes="toolbarAction"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><TextBlock Text="♢" Foreground="{DynamicResource InfoBrush}"/><TextBlock Name="CertificateButtonLabel" Text="Add certificate" MaxWidth="108" TextTrimming="CharacterEllipsis"/></StackPanel></Button>
-        <Button Grid.Column="3" Name="RemoveCertificateButton" Click="RemoveCertificate_Click" IsVisible="False" Margin="8,0,0,0" Classes="toolbarAction" Foreground="{DynamicResource ErrorBrush}">×</Button>
-        <Button Grid.Column="4" Name="CallButton" Width="150" Click="Call_Click" Background="{DynamicResource SendBrush}" BorderBrush="{DynamicResource SendBrush}" Foreground="{DynamicResource TextOnAccentBrush}" Margin="8,0,0,0" Classes="toolbarAction" FontWeight="SemiBold"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><TextBlock Text="▶"/><TextBlock Text="Send"/></StackPanel></Button>
+        <Border Background="{DynamicResource ControlBrush}" CornerRadius="5,0,0,5" Padding="12,0">
+          <ToggleSwitch Name="AddressTlsSwitch" OffContent="HTTP" OnContent="TLS" FontSize="12" MinWidth="84"
+                        VerticalAlignment="Center" ToolTip.Tip="Switch between HTTP and TLS"
+                        AutomationProperties.Name="Use TLS"/>
+        </Border>
+        <TextBox Grid.Column="1" Name="AddressBox" Classes="addressEditor" VerticalContentAlignment="Center" Text="localhost:50051"
+                 Watermark="host:port" CornerRadius="0" BorderThickness="0" Background="Transparent"/>
+        <Button Grid.Column="2" Name="CertificateButton" Width="150" Click="AddCertificate_Click" IsVisible="False" Margin="8,0,0,0" Classes="toolbarAction">
+          <Button.Styles>
+            <Style Selector="TextBlock.certificateWarning">
+              <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/>
+            </Style>
+          </Button.Styles>
+          <StackPanel Classes="inline" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+            <PathIcon Name="CertificateIcon" Width="16" Height="16" VerticalAlignment="Center"
+                      Foreground="{DynamicResource TealAccentBrush}"
+                      Data="M12,2 L21,5 V11 C21,16 17.5,20 12,22 C6.5,20 3,16 3,11 V5 Z
+                            M12,4 L5,6.4 V11 C5,15 7.7,18.3 12,19.8 C16.3,18.3 19,15 19,11 V6.4 Z
+                            M11,8 H13 V11 H16 V13 H13 V16 H11 V13 H8 V11 H11 Z"/>
+            <TextBlock Name="CertificateButtonLabel" Text="Add certificate" MaxWidth="104" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </Button>
+        <Button Grid.Column="3" Name="RemoveCertificateButton" Click="RemoveCertificate_Click"
+                IsVisible="False" Margin="8,0,0,0" Classes="toolbarAction" Width="36" Padding="0"
+                VerticalContentAlignment="Center" ToolTip.Tip="Remove certificate" AutomationProperties.Name="Remove certificate">
+          <Path Name="RemoveCertificateIcon" Width="16" Height="16" Stretch="Uniform"
+                Stroke="{DynamicResource ErrorBrush}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"/>
+        </Button>
+        <Button Grid.Column="4" Name="CallButton" Width="150" Click="Call_Click" Background="{DynamicResource SendBrush}" BorderBrush="{DynamicResource SendBrush}"
+                Foreground="{DynamicResource TextOnAccentBrush}" Margin="8,0,0,0" Classes="toolbarAction" FontWeight="SemiBold" VerticalContentAlignment="Center">
+          <StackPanel Classes="inline" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+            <TextBlock Text="▶"/>
+            <TextBlock Text="Send"/>
+          </StackPanel>
+        </Button>
        </Grid>
       </Border>
       <Grid Grid.Row="2" ColumnDefinitions="110,*,Auto,Auto,Auto">
@@ -96,7 +310,13 @@
               <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="{DynamicResource CanvasColor}"/>
               <SolidColorBrush x:Key="ExpanderContentBackground" Color="{DynamicResource CanvasColor}"/>
             </Expander.Resources>
-            <Expander.Header><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8"><TextBlock Text="▤" Foreground="{DynamicResource InfoBrush}"/><TextBlock Text="Metadata" FontSize="12" FontWeight="SemiBold"/><TextBlock Name="MetadataCount" Text="0" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/></StackPanel></Expander.Header>
+            <Expander.Header>
+              <StackPanel Classes="inline" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock Text="▤" FontSize="12" Foreground="{DynamicResource InfoBrush}"/>
+                <TextBlock Text="Metadata" FontSize="12" FontWeight="SemiBold"/>
+                <TextBlock Name="MetadataCount" Text="0" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}"/>
+              </StackPanel>
+            </Expander.Header>
             <StackPanel Margin="8,8,8,10" Spacing="8">
               <StackPanel Name="MetadataRows" Spacing="6"/>
               <Button Name="AddMetadataButton" Click="AddMetadata_Click" HorizontalAlignment="Left" Padding="10,6"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8"><TextBlock Text="＋" Foreground="{DynamicResource InfoBrush}"/><TextBlock Text="Add metadata"/></StackPanel></Button>
@@ -106,105 +326,360 @@
         </Border>
       </Grid>
       <Grid Grid.Row="3">
-      <Grid Name="UnaryBody" RowDefinitions="40,*,12,40,*" Background="{DynamicResource CanvasBrush}">
-        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-          <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="16,0,8,0">
-            <TextBlock Text="Request body" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="2" Name="RequestHint" Text="· edit values before sending" FontSize="11"
-                       Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-            <Button Grid.Column="3" Name="FormatRequestButton" Content="Format JSON"
-                    FontSize="11" Padding="8,3" VerticalAlignment="Center" Click="FormatRequest_Click"/>
+        <Grid Name="UnaryBody" ColumnDefinitions="*,12,*" Background="{DynamicResource CanvasBrush}">
+          <Grid RowDefinitions="40,*">
+            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="16,0,8,0">
+                <TextBlock Text="Request body" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Name="RequestHint" Text="· edit values before sending" FontSize="11"
+                           Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                <Button Grid.Column="3" Name="FormatRequestButton" Content="Format JSON"
+                        FontSize="11" Padding="8,3" VerticalAlignment="Center" Click="FormatRequest_Click"/>
+              </Grid>
+            </Border>
+            <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="RequestEditor" Classes="jsonEditor"/></Border>
           </Grid>
-        </Border>
-        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="RequestEditor" Classes="jsonEditor"/></Border>
-        <Border Grid.Row="3" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}"><StackPanel Classes="editorHeading"><TextBlock Text="Response" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/><TextBlock Name="ResponseHint" Text="· response will appear here" FontSize="11" Foreground="{DynamicResource HintBrush}"/></StackPanel></Border>
-        <Border Grid.Row="4" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="ResponseEditor" Classes="jsonEditor" IsReadOnly="True"/></Border>
-      </Grid>
-      <Grid Name="StreamingBody" IsVisible="False" RowDefinitions="40,Auto,*,Auto" ColumnDefinitions="*,*" ColumnSpacing="12" Background="{DynamicResource CanvasBrush}">
-        <Border Grid.Column="0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-          <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="16,0,8,0">
-            <TextBlock Text="Request stream" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="2" Name="StreamRequestHint" Text="· edit stream messages" FontSize="11"
-                       Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-            <Button Grid.Column="3" Name="FormatStreamRequestButton" Content="Format JSON"
-                    FontSize="11" Padding="8,3" VerticalAlignment="Center" Click="FormatRequest_Click"/>
+          <GridSplitter Name="UnaryDivider" Grid.Column="1" Classes="editorDivider"
+                        AutomationProperties.Name="Resize request and response panels"/>
+          <Grid Name="UnaryResponsePane" Grid.Column="2" RowDefinitions="40,*">
+            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
+              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12" Margin="16,0">
+                <TextBlock Text="Response" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Name="ResponseHint" Text="· response will appear here" FontSize="11"
+                           Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+              </Grid>
+            </Border>
+            <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12">
+              <TextBox Name="ResponseEditor" Classes="jsonEditor" IsReadOnly="True"/>
+            </Border>
           </Grid>
-        </Border>
-        <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,0" Padding="8,3">
-          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Name="StreamRequestTabs" Orientation="Horizontal" Spacing="5"/></ScrollViewer>
-        </Border>
-        <Border Grid.Row="2" Grid.Column="0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="StreamRequestEditor" Classes="jsonEditor"/></Border>
-        <WrapPanel Classes="streamActions" Grid.Row="3" Grid.Column="0" Margin="0,4,0,0">
-          <Button Name="AddStreamMessageButton" Click="AddStreamMessage_Click" Padding="10,6"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="6"><TextBlock Text="＋" Foreground="{DynamicResource InfoBrush}"/><TextBlock Text="Add message"/></StackPanel></Button>
-          <Button Name="SendStreamMessageButton" Click="SendStreamMessage_Click" IsVisible="False" Padding="10,6" Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}" Foreground="{DynamicResource TextOnAccentBrush}">Send message</Button>
-          <CheckBox Name="InteractiveStreamCheckBox" Content="Interactive" IsVisible="False" IsChecked="True" Checked="InteractiveStreamMode_Changed" Unchecked="InteractiveStreamMode_Changed" VerticalAlignment="Center"/>
-          <TextBlock Name="StreamModeLabel" Text="" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" MaxWidth="125" TextTrimming="CharacterEllipsis"/>
-        </WrapPanel>
-        <Border Grid.Column="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-          <StackPanel Classes="editorHeading"><TextBlock Text="Response stream" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/><TextBlock Name="StreamResponseCount" Text="0 messages" FontSize="11" Foreground="{DynamicResource HintBrush}"/></StackPanel>
-        </Border>
-        <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,0" Padding="8,3">
-          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Name="StreamResponseTabs" Orientation="Horizontal" Spacing="5"/></ScrollViewer>
-        </Border>
-        <Border Grid.Row="2" Grid.Column="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="StreamResponseEditor" Classes="jsonEditor" IsReadOnly="True"/></Border>
-        <TextBlock Name="StreamResponseHint" TextWrapping="Wrap" Grid.Row="3" Grid.Column="1" Text="Responses will appear here" FontSize="11" Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" Margin="0,8,0,0"/>
-      </Grid>
+        </Grid>
+        <Grid Name="StreamingBody" IsVisible="False" ColumnDefinitions="*,12,*" Background="{DynamicResource CanvasBrush}">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="40"/>
+              <RowDefinition Height="Auto" SharedSizeGroup="StreamTabs"/>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto" SharedSizeGroup="StreamFooter"/>
+            </Grid.RowDefinitions>
+            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="16,0,8,0">
+                <TextBlock Text="Request stream" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Name="StreamRequestHint" Text="· edit stream messages" FontSize="11"
+                           Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                <Button Grid.Column="3" Name="FormatStreamRequestButton" Content="Format JSON"
+                        FontSize="11" Padding="8,3" VerticalAlignment="Center" Click="FormatRequest_Click"/>
+              </Grid>
+            </Border>
+            <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,0" Padding="8,3">
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Name="StreamRequestTabs" Orientation="Horizontal" Spacing="5"/></ScrollViewer>
+            </Border>
+            <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="StreamRequestEditor" Classes="jsonEditor"/></Border>
+            <WrapPanel Classes="streamActions" Grid.Row="3" Margin="0,4,0,0">
+              <Button Name="AddStreamMessageButton" Click="AddStreamMessage_Click" Padding="10,6"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="6"><TextBlock Text="＋" Foreground="{DynamicResource InfoBrush}"/><TextBlock Text="Add message"/></StackPanel></Button>
+              <Button Name="SendStreamMessageButton" Click="SendStreamMessage_Click" IsVisible="False" Padding="10,6" Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}" Foreground="{DynamicResource TextOnAccentBrush}">Send message</Button>
+              <CheckBox Name="InteractiveStreamCheckBox" Content="Interactive" IsVisible="False" IsChecked="True" Checked="InteractiveStreamMode_Changed" Unchecked="InteractiveStreamMode_Changed" VerticalAlignment="Center"/>
+              <TextBlock Name="StreamModeLabel" Text="" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" MaxWidth="125" TextTrimming="CharacterEllipsis"/>
+            </WrapPanel>
+          </Grid>
+          <GridSplitter Name="StreamDivider" Grid.Column="1" Classes="editorDivider"
+                        AutomationProperties.Name="Resize stream panels"/>
+          <Grid Name="StreamResponsePane" Grid.Column="2">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="40"/>
+              <RowDefinition Height="Auto" SharedSizeGroup="StreamTabs"/>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto" SharedSizeGroup="StreamFooter"/>
+            </Grid.RowDefinitions>
+            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
+              <StackPanel Classes="editorHeading"><TextBlock Text="Response stream" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/><TextBlock Name="StreamResponseCount" Text="0 messages" FontSize="11" Foreground="{DynamicResource HintBrush}"/></StackPanel>
+            </Border>
+            <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,0" Padding="8,3">
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Name="StreamResponseTabs" Orientation="Horizontal" Spacing="5"/></ScrollViewer>
+            </Border>
+            <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12">
+              <TextBox Name="StreamResponseEditor" Classes="jsonEditor" IsReadOnly="True"/>
+            </Border>
+            <TextBlock Name="StreamResponseHint" TextWrapping="Wrap" Grid.Row="3" Text="Responses will appear here" FontSize="11" Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" Margin="0,8,0,0"/>
+          </Grid>
+        </Grid>
       </Grid>
       <Border Grid.Row="4" Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="12,9" Margin="0,12,0,0"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8"><Ellipse Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource HintBrush}" VerticalAlignment="Center"/><TextBlock Name="StatusText" Text="Ready · select a method to begin" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/></StackPanel></Border>
     </Grid>
+    <Border Grid.Row="1" Grid.Column="1" Name="ProtoErrorNotice" IsVisible="False"
+            Margin="16,8,24,0" Padding="16" MaxWidth="440" VerticalAlignment="Top" HorizontalAlignment="Right"
+            Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1" CornerRadius="6">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel Spacing="6">
+          <TextBlock Name="ProtoErrorTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <SelectableTextBlock Name="ProtoErrorDetails" TextWrapping="Wrap"/>
+          <Button Name="ShowProtoErrorButton" Content="Показать в файле" HorizontalAlignment="Left"
+                  IsVisible="False" Click="ShowProtoError_Click"/>
+        </StackPanel>
+        <Button Grid.Column="1" Content="×" Padding="6,2" VerticalAlignment="Top" AutomationProperties.Name="Dismiss error"
+                Click="DismissProtoError_Click"/>
+      </Grid>
+    </Border>
     <Grid Grid.Row="1" Grid.ColumnSpan="2" Name="SettingsLayer" IsVisible="False"
           KeyboardNavigation.TabNavigation="Cycle" KeyDown="Settings_KeyDown">
+      <Grid.Styles>
+        <Style Selector="RadioButton.layoutOption">
+          <Setter Property="FontSize" Value="12"/>
+          <Setter Property="MinHeight" Value="26"/>
+          <Setter Property="Padding" Value="6,0,0,0"/>
+          <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+      </Grid.Styles>
       <Border Background="Transparent" PointerPressed="SettingsBackdrop_Pressed"/>
       <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,24,0" Width="244"
               Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}"
-              BorderThickness="1" CornerRadius="8" Padding="16">
+              BorderThickness="1" CornerRadius="8" Padding="12">
         <Grid>
-          <StackPanel Spacing="12" IsVisible="{Binding !IsVisible, ElementName=AboutDetails}">
-            <TextBlock Text="Settings" FontSize="16" FontWeight="SemiBold"/>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="Theme" VerticalAlignment="Center"/>
-              <ToggleSwitch Grid.Column="1" Name="ThemeSwitch" OnContent="Light" OffContent="Dark"
-                            AutomationProperties.Name="Light theme"/>
-            </Grid>
-            <Separator/>
-            <Button Name="AboutButton" Content="About" HorizontalAlignment="Stretch" Click="About_Click"/>
+          <StackPanel Spacing="8" IsVisible="{Binding !IsVisible, ElementName=AboutDetails}">
+            <TextBlock Text="Settings" FontSize="14" FontWeight="SemiBold"/>
+            <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="6">
+              <StackPanel>
+                <Grid ColumnDefinitions="*,Auto" Margin="10,2">
+                  <TextBlock Text="Theme" FontSize="12" VerticalAlignment="Center"/>
+                  <ToggleSwitch Grid.Column="1" Name="ThemeSwitch" OnContent="Light" OffContent="Dark"
+                                FontSize="12" MinHeight="26" AutomationProperties.Name="Light theme"/>
+                </Grid>
+                <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="10,6,10,3">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Request and response layout" FontSize="12"/>
+                    <Grid ColumnDefinitions="*,*">
+                      <RadioButton Name="HorizontalLayoutOption" Classes="layoutOption" GroupName="EditorLayout"
+                                   Content="Horizontal" IsChecked="True"/>
+                      <RadioButton Grid.Column="1" Name="VerticalLayoutOption" Classes="layoutOption" GroupName="EditorLayout"
+                                   Content="Vertical"/>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+            <Button Name="AboutButton" Content="About" FontSize="12" Padding="10,5" HorizontalAlignment="Stretch" Click="About_Click"/>
           </StackPanel>
-          <StackPanel Name="AboutDetails" IsVisible="False" Spacing="12">
-            <TextBlock Text="About" FontSize="16" FontWeight="SemiBold"/>
+          <StackPanel Name="AboutDetails" IsVisible="False" Spacing="8">
+            <TextBlock Text="About" FontSize="14" FontWeight="SemiBold"/>
             <StackPanel Classes="inline" Orientation="Horizontal" Spacing="8">
-              <Image Source="{DynamicResource BrandImage}" Width="28" Height="28" Stretch="Uniform"/>
-              <TextBlock Name="AboutVersion" FontWeight="SemiBold"/>
+              <Image Classes="brandMark" Source="{DynamicResource BrandImage}"/>
+              <TextBlock Name="AboutVersion" FontSize="12" FontWeight="SemiBold"/>
             </StackPanel>
             <TextBlock Text="A cross-platform desktop tool for exploring .proto services and testing unary and streaming gRPC calls."
-                       TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}"/>
-            <Button Name="AboutBackButton" Content="Back" HorizontalAlignment="Left" Click="AboutBack_Click"/>
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            <Button Name="AboutBackButton" Content="Back" FontSize="12" Padding="10,5" HorizontalAlignment="Left" Click="AboutBack_Click"/>
           </StackPanel>
         </Grid>
       </Border>
     </Grid>
     <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="ProtoPreview" IsVisible="False"
-          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="ProtoPreview_KeyDown">
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle">
       <Border MaxWidth="900" Margin="40" Padding="20" CornerRadius="8" BorderThickness="1"
               BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource PanelBrush}">
-        <Grid RowDefinitions="Auto,*" RowSpacing="12">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <TextBlock Name="ProtoPreviewTitle" FontSize="16" FontWeight="SemiBold"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             <Button Grid.Column="1" Content="Close" Click="CloseProtoPreview_Click"/>
           </Grid>
-          <Border Grid.Row="1" Padding="12" CornerRadius="5" BorderThickness="1"
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <TextBox Name="ProtoSearchBox" Watermark="Find in .proto" AutomationProperties.Name="Find in proto"
+                     TextChanged="ProtoSearch_TextChanged"/>
+            <TextBlock Grid.Column="1" Name="ProtoSearchCount" MinWidth="60" TextAlignment="Center"
+                       VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            <Button Grid.Column="2" Name="ProtoSearchPrevious" Content="↑" Padding="10,4" IsEnabled="False"
+                    VerticalAlignment="Center" ToolTip.Tip="Previous match (Shift+Enter)"
+                    AutomationProperties.Name="Previous match" Click="ProtoSearchPrevious_Click"/>
+            <Button Grid.Column="3" Name="ProtoSearchNext" Content="↓" Padding="10,4" IsEnabled="False"
+                    VerticalAlignment="Center" ToolTip.Tip="Next match (Enter)"
+                    AutomationProperties.Name="Next match" Click="ProtoSearchNext_Click"/>
+          </Grid>
+          <Border Grid.Row="2" Padding="12" CornerRadius="5" BorderThickness="1"
                   BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource CanvasBrush}">
             <ScrollViewer Name="ProtoSourceScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-              <SelectableTextBlock Name="ProtoSource" FontFamily="Cascadia Code,Consolas,monospace" FontSize="13"
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Border Name="ProtoErrorLine" Grid.ColumnSpan="2" VerticalAlignment="Top" IsVisible="False" IsHitTestVisible="False"
+                        Background="{DynamicResource ErrorBrush}" Opacity="0.25"/>
+                <Border Name="ProtoErrorColumn" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        IsVisible="False" IsHitTestVisible="False" BorderThickness="1,1,1,2" BorderBrush="{DynamicResource ErrorBrush}"/>
+                <TextBlock Name="ProtoLineNumbers" TextAlignment="Right" IsHitTestVisible="False"
+                           FontFamily="{Binding FontFamily, ElementName=ProtoSource}" FontSize="{Binding FontSize, ElementName=ProtoSource}"
+                           LineHeight="{Binding LineHeight, ElementName=ProtoSource}" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <SelectableTextBlock Name="ProtoSource" Grid.Column="1" FontFamily="Cascadia Code,Consolas,monospace" FontSize="13" LineHeight="18"
                                    Foreground="{DynamicResource TextBrush}" SelectionBrush="{DynamicResource SelectionBrush}"
                                    SelectionForegroundBrush="{DynamicResource TextOnAccentBrush}" AutomationProperties.Name="Proto source"/>
+              </Grid>
             </ScrollViewer>
           </Border>
         </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="TimestampPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="TimestampPanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="344" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
+            <StackPanel Classes="inline" Orientation="Horizontal" Spacing="8">
+              <Border Width="28" Height="28" CornerRadius="6" Background="{DynamicResource ControlBrush}">
+                <PathIcon Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Foreground="{DynamicResource InfoBrush}"
+                          Data="M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 Z M12,4 A8,8 0 1 0 12,20 A8,8 0 1 0 12,4 Z M11,6 H13 V11 H17 V13 H11 Z"/>
+              </Border>
+              <TextBlock Text="Date and time" FontSize="14" FontWeight="SemiBold"/>
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" Name="TimestampZoneSwitch" OffContent="UTC" OnContent="Local"
+                          FontSize="12" MinWidth="84" VerticalAlignment="Center"
+                          IsCheckedChanged="TimestampZone_Changed" AutomationProperties.Name="Use local time"
+                          ToolTip.Tip="Switch between UTC and the system time zone"/>
+            <Grid Grid.Row="1" Grid.ColumnSpan="2" Name="TimestampZoneDetails" IsVisible="False"
+                  ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Right">
+              <TextBlock Name="TimestampZoneName" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+              <TextBlock Grid.Column="1" Name="TimestampZoneOffset" FontSize="11" FontWeight="SemiBold"
+                         Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </Grid>
+          </Grid>
+          <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="6">
+            <StackPanel>
+              <Grid ColumnDefinitions="44,*" ColumnSpacing="6" Margin="8,6">
+                <TextBlock Text="Date" FontSize="12" VerticalAlignment="Center"/>
+                <CalendarDatePicker Grid.Column="1" Classes="timestampDate" Name="TimestampDate"
+                                    SelectedDateFormat="Short" HorizontalAlignment="Stretch" AutomationProperties.Name="Date"/>
+              </Grid>
+              <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="8,5,8,7">
+                <Grid ColumnDefinitions="44,*,*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="3">
+                  <TextBlock Grid.Row="1" Text="Time" FontSize="12" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Classes="sectionLabel" Text="Hours" HorizontalAlignment="Center"/>
+                  <TextBlock Grid.Column="2" Classes="sectionLabel" Text="Minutes" HorizontalAlignment="Center"/>
+                  <TextBlock Grid.Column="3" Classes="sectionLabel" Text="Seconds" HorizontalAlignment="Center"/>
+                  <NumericUpDown Grid.Row="1" Grid.Column="1" Classes="timePart timestampPart" Name="TimestampHours"
+                                 Maximum="23" AutomationProperties.Name="Hours"/>
+                  <NumericUpDown Grid.Row="1" Grid.Column="2" Classes="timePart timestampPart" Name="TimestampMinutes"
+                                 AutomationProperties.Name="Minutes"/>
+                  <NumericUpDown Grid.Row="1" Grid.Column="3" Classes="timePart timestampPart" Name="TimestampSeconds"
+                                 AutomationProperties.Name="Seconds"/>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Border>
+          <TextBlock Name="TimestampError" FontSize="12" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" IsVisible="False"/>
+          <Grid ColumnDefinitions="*,Auto">
+            <Button Content="Now" FontSize="12" Padding="10,5" HorizontalAlignment="Left"
+                    ToolTip.Tip="Use the current date and time" Click="TimestampNow_Click"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+              <Button Content="Cancel" FontSize="12" Padding="10,5" Click="CancelTimestamp_Click"/>
+              <Button Content="Apply" FontSize="12" Padding="10,5"
+                      Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}"
+                      Foreground="{DynamicResource TextOnAccentBrush}" Click="ApplyTimestamp_Click"/>
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="DurationPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="DurationPanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="456" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="16">
+          <StackPanel Classes="inline" Orientation="Horizontal" Spacing="10">
+            <Border Width="32" Height="32" CornerRadius="6" Background="{DynamicResource ControlBrush}">
+              <PathIcon Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Foreground="{DynamicResource InfoBrush}"
+                        Data="M12,4 A9,9 0 1 1 12,22 A9,9 0 1 1 12,4 Z M12,6 A7,7 0 1 0 12,20 A7,7 0 1 0 12,6 Z M9,1 H15 V3 H9 Z M11,8 H13 V14 H11 Z"/>
+            </Border>
+            <TextBlock Text="Duration" FontSize="16" FontWeight="SemiBold"/>
+          </StackPanel>
+          <Border Classes="timeControls">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,*" RowSpacing="10" ColumnSpacing="10">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="sectionLabel" Text="Days" HorizontalAlignment="Center"/>
+                <NumericUpDown Classes="timePart" Name="DurationDays" Maximum="3652500" FormatString="0"
+                               AutomationProperties.Name="Days"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Classes="sectionLabel" Text="Hours" HorizontalAlignment="Center"/>
+                <NumericUpDown Classes="timePart" Name="DurationHours" Maximum="23" AutomationProperties.Name="Hours"/>
+              </StackPanel>
+              <StackPanel Grid.Row="1" Spacing="4">
+                <TextBlock Classes="sectionLabel" Text="Minutes" HorizontalAlignment="Center"/>
+                <NumericUpDown Classes="timePart" Name="DurationMinutes" AutomationProperties.Name="Minutes"/>
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                <TextBlock Classes="sectionLabel" Text="Seconds" HorizontalAlignment="Center"/>
+                <NumericUpDown Classes="timePart" Name="DurationSeconds" Maximum="59.999999999" FormatString="00.#########"
+                               ParsingNumberStyle="AllowDecimalPoint" AutomationProperties.Name="Seconds"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <CheckBox Name="DurationNegative" Content="Negative duration"/>
+          <TextBlock Name="DurationError" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" IsVisible="False"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Cancel" Click="CancelDuration_Click"/>
+            <Button Content="Apply" Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}"
+                    Foreground="{DynamicResource TextOnAccentBrush}" Click="ApplyDuration_Click"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="AnyTypePanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="AnyTypePanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="456" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Any message type" FontSize="16" FontWeight="SemiBold"/>
+          <TextBox Name="AnyTypeFilter" Watermark="Filter types" AutomationProperties.Name="Filter Any message types"
+                   TextChanged="AnyTypeFilter_TextChanged"/>
+          <Border Height="192" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+                  Background="{DynamicResource CanvasBrush}">
+            <Grid>
+              <ListBox Name="AnyTypes" Background="Transparent" AutomationProperties.Name="Any message types"/>
+              <TextBlock Name="AnyTypeEmpty" IsVisible="False" Text="No matching types"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </Grid>
+          </Border>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Cancel" Click="CancelAnyType_Click"/>
+            <Button Name="AnyTypeApply" Content="Apply" Background="{DynamicResource SelectionBrush}"
+                    BorderBrush="{DynamicResource SelectionBrush}" Foreground="{DynamicResource TextOnAccentBrush}"
+                    Click="ApplyAnyType_Click"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="MapEntryPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="MapEntryPanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="392" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Add map entry" FontSize="16" FontWeight="SemiBold"/>
+          <StackPanel Spacing="6">
+            <TextBlock Name="MapKeyLabel" Classes="sectionLabel"/>
+            <TextBox Name="MapKeyInput" AutomationProperties.Name="Map key"/>
+          </StackPanel>
+          <TextBlock Name="MapKeyError" IsVisible="False" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Cancel" Click="CancelMapEntry_Click"/>
+            <Button Name="MapEntryApply" Content="Add" Background="{DynamicResource SelectionBrush}"
+                    BorderBrush="{DynamicResource SelectionBrush}" Foreground="{DynamicResource TextOnAccentBrush}"
+                    Click="ApplyMapEntry_Click"/>
+          </StackPanel>
+        </StackPanel>
       </Border>
     </Grid>
   </Grid>
