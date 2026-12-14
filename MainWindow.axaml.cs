@@ -24,17 +24,21 @@ namespace GrpcTester;
 public partial class MainWindow : Window
 {
     private static readonly JsonSerializerOptions StateJsonOptions = new() { WriteIndented = true };
+    private static readonly StringComparison SourcePathComparison = OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static readonly Geometry PreviewFileIcon = Geometry.Parse("M2 1 H11 L16 6 V17 H2 Z M11 1 V6 H16 M6 9 H12 M6 13 H12");
     private static readonly Geometry TrashIcon = Geometry.Parse("M2 5 H16 M4 5 L5 17 H13 L14 5 M6 5 V1 H12 V5 M7.5 8 V14 M10.5 8 V14");
     private readonly List<ProtoDocument> _documents = [];
     private readonly List<MetadataEntry> _metadata = [];
     private readonly List<string> _streamRequests = [];
     private readonly List<string> _streamResponses = [];
-    private readonly string _statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrpcTester", "settings.json");
+    private readonly Dictionary<MethodKey, SavedRequestDraft> _requestDrafts = [];
+    private readonly Dictionary<string, double> _editorSplits = [];
+    private readonly string _statePath;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private ProtoDocument? _selectedDocument;
     private ServiceMethod? _selectedMethod;
-    private CancellationTokenSource? _addressSaveCancellation;
+    private CancellationTokenSource? _stateSaveCancellation;
     private object? _callButtonDefaultContent;
     private SavedCertificate? _serverCertificate;
     private int _selectedStreamRequest;
@@ -43,14 +47,20 @@ public partial class MainWindow : Window
     private long _duplexStartedAt;
     private bool _isLightTheme;
     private bool _stackEditors;
+    private bool _isClosed;
     private Button? _previewOpener;
     private sealed record ErrorSource(string Name, string Content, int Line, int Column);
     private ErrorSource? _errorSource;
 
     private readonly string _applicationVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
 
-    public MainWindow()
+    public MainWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrpcTester", "settings.json"))
     {
+    }
+
+    private MainWindow(string statePath)
+    {
+        _statePath = statePath;
         InitializeComponent();
         RemoveCertificateIcon.Data = TrashIcon;
         ServiceTree.Tapped += ProtoTree_Tapped;
@@ -74,13 +84,23 @@ public partial class MainWindow : Window
         RenderMetadataRows();
         AddressBox.TextChanged += AddressBox_TextChanged;
         StreamRequestEditor.TextChanged += StreamRequestEditor_TextChanged;
-        RequestEditor.TextChanged += (_, _) => UpdateJsonAnnotations(RequestEditor, response: false);
+        RequestEditor.TextChanged += (_, _) =>
+        {
+            UpdateJsonAnnotations(RequestEditor, response: false);
+            if (_selectedMethod is { ClientStreaming: false, ServerStreaming: false }) ScheduleStateSave();
+        };
         StreamRequestEditor.TextChanged += (_, _) => UpdateJsonAnnotations(StreamRequestEditor, response: false);
         ResponseEditor.TextChanged += (_, _) => UpdateJsonAnnotations(ResponseEditor, response: true);
         StreamResponseEditor.TextChanged += (_, _) => UpdateJsonAnnotations(StreamResponseEditor, response: true);
+        foreach (var divider in new[] { UnaryDivider, StreamDivider })
+        {
+            divider.DragCompleted += (_, _) => ScheduleStateSave();
+            divider.AddHandler(KeyUpEvent, EditorDivider_KeyUp, handledEventsToo: true);
+        }
+        Closing += SaveStateOnClosing;
         Closed += (_, _) =>
         {
-            _addressSaveCancellation?.Cancel();
+            _isClosed = true;
             _activeDuplexSession?.Dispose();
         };
     }
@@ -100,6 +120,8 @@ public partial class MainWindow : Window
             _isLightTheme = string.Equals(state.Theme, "Light", StringComparison.OrdinalIgnoreCase);
             ApplyTheme();
             _stackEditors = state.StackEditors;
+            foreach (var (key, ratio) in state.EditorSplits ?? [])
+                if (double.IsFinite(ratio) && ratio is > 0 and < 1) _editorSplits[key] = ratio;
             AddressBox.Text = state.Address;
             NormalizeAddressInput();
             _metadata.AddRange(state.Metadata ?? []);
@@ -118,6 +140,7 @@ public partial class MainWindow : Window
                 try { _documents.Add(ParseProto(saved.Name, saved.SourcePath, saved.Content, state.Protos, saved.Imports)); }
                 catch { /* Skip a damaged proto file and keep the other saved entries available. */ }
             }
+            RestoreRequestDrafts(state);
             RenderProtoTree();
             if (_documents.Count != state.Protos.Count)
                 SetStatus("Some saved .proto files could not be read", "WarningBrush");
@@ -177,6 +200,7 @@ public partial class MainWindow : Window
         if (sender is not RadioButton { IsChecked: true }) return;
         var stacked = sender == VerticalLayoutOption;
         if (_stackEditors == stacked) return;
+        CaptureEditorSplits();
         _stackEditors = stacked;
         ApplyEditorLayout();
         try { await SaveStateAsync(); }
@@ -185,19 +209,58 @@ public partial class MainWindow : Window
 
     private void ApplyEditorLayout()
     {
-        ArrangeEditorPanes(UnaryBody, UnaryDivider, UnaryResponsePane, _stackEditors);
-        ArrangeEditorPanes(StreamingBody, StreamDivider, StreamResponsePane, _stackEditors);
+        ArrangeEditorPanes(UnaryBody, UnaryDivider, UnaryResponsePane, _stackEditors, SplitRatio(streaming: false));
+        ArrangeEditorPanes(StreamingBody, StreamDivider, StreamResponsePane, _stackEditors, SplitRatio(streaming: true));
         Grid.SetIsSharedSizeScope(StreamingBody, !_stackEditors);
     }
 
-    private static void ArrangeEditorPanes(Grid body, GridSplitter divider, Grid response, bool stacked)
+    private string SplitKey(bool streaming) => (_stackEditors, streaming) switch
+    {
+        (false, false) => "HorizontalUnary",
+        (false, true) => "HorizontalStream",
+        (true, false) => "VerticalUnary",
+        (true, true) => "VerticalStream"
+    };
+
+    private double SplitRatio(bool streaming) => _editorSplits.GetValueOrDefault(SplitKey(streaming), 0.5);
+
+    private void CaptureEditorSplits()
+    {
+        Capture(UnaryBody, streaming: false);
+        Capture(StreamingBody, streaming: true);
+
+        void Capture(Grid body, bool streaming)
+        {
+            var request = _stackEditors ? body.RowDefinitions[0].Height : body.ColumnDefinitions[0].Width;
+            var response = _stackEditors ? body.RowDefinitions[2].Height : body.ColumnDefinitions[2].Width;
+            if (request.IsStar && response.IsStar && request.Value > 0 && response.Value > 0)
+                _editorSplits[SplitKey(streaming)] = request.Value / (request.Value + response.Value);
+        }
+    }
+
+    private void EditorDivider_KeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down) ScheduleStateSave();
+    }
+
+    private static void ArrangeEditorPanes(Grid body, GridSplitter divider, Grid response, bool stacked, double ratio)
     {
         body.RowDefinitions = new RowDefinitions(stacked ? "*,12,*" : "*");
         body.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "*,12,*");
+        var requestSize = new GridLength(ratio, GridUnitType.Star);
+        var responseSize = new GridLength(1 - ratio, GridUnitType.Star);
         if (stacked)
+        {
             body.RowDefinitions[0].MinHeight = body.RowDefinitions[2].MinHeight = 120;
+            body.RowDefinitions[0].Height = requestSize;
+            body.RowDefinitions[2].Height = responseSize;
+        }
         else
+        {
             body.ColumnDefinitions[0].MinWidth = body.ColumnDefinitions[2].MinWidth = 240;
+            body.ColumnDefinitions[0].Width = requestSize;
+            body.ColumnDefinitions[2].Width = responseSize;
+        }
 
         divider.ResizeDirection = stacked ? GridResizeDirection.Rows : GridResizeDirection.Columns;
         divider.Classes.Set("stacked", stacked);
@@ -369,7 +432,7 @@ public partial class MainWindow : Window
         }
 
         ClearProtoError();
-        var existing = _documents.FindIndex(x => string.Equals(x.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        var existing = _documents.FindIndex(x => string.Equals(x.SourcePath, sourcePath, SourcePathComparison));
         if (existing >= 0) _documents[existing] = document;
         else _documents.Add(document);
         RenderProtoTree();
@@ -422,7 +485,8 @@ public partial class MainWindow : Window
                 document, TrashIcon, "removeFile", "Remove .proto file", $"Remove {document.Name}", RemoveProto_Click));
             fileHeader.Children.Add(fileActions);
 
-            var fileNode = new TreeViewItem { Classes = { "protoBranch" }, Header = fileHeader, IsExpanded = false, Tag = document };
+            var fileSelected = ReferenceEquals(_selectedDocument, document);
+            var fileNode = new TreeViewItem { Classes = { "protoBranch" }, Header = fileHeader, IsExpanded = fileSelected, Tag = document };
             foreach (var group in document.Methods.GroupBy(x => x.Service))
             {
                 var serviceHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
@@ -430,7 +494,8 @@ public partial class MainWindow : Window
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
                 serviceHeader.Children.Add(new TextBlock { Text = group.Key, FontSize = 12, FontWeight = FontWeight.SemiBold,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-                var serviceNode = new TreeViewItem { Classes = { "protoBranch" }, Header = serviceHeader, IsExpanded = false };
+                var serviceNode = new TreeViewItem { Classes = { "protoBranch" }, Header = serviceHeader,
+                    IsExpanded = fileSelected && _selectedMethod?.Service == group.Key };
                 foreach (var method in group)
                 {
                     var methodHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
@@ -598,8 +663,10 @@ public partial class MainWindow : Window
         e.Handled = true;
         if (sender is not Button { Tag: ProtoDocument document }) return;
         _documents.Remove(document);
+        foreach (var key in _requestDrafts.Keys.Where(key => key.MatchesFile(document)).ToArray())
+            _requestDrafts.Remove(key);
         if (ReferenceEquals(_selectedDocument, document) ||
-            (document.SourcePath is not null && string.Equals(document.SourcePath, _selectedDocument?.SourcePath, StringComparison.OrdinalIgnoreCase)))
+            (document.SourcePath is not null && string.Equals(document.SourcePath, _selectedDocument?.SourcePath, SourcePathComparison)))
         {
             _selectedDocument = null;
             _selectedMethod = null;
@@ -619,13 +686,23 @@ public partial class MainWindow : Window
     private void Method_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: BoundMethod bound }) return;
+        SaveCurrentRequestDraft();
+        var key = MethodKey.Create(bound.Document.SourcePath, bound.Document.Name, bound.Document.Package,
+            bound.Method.Service, bound.Method.Name);
+        SelectMethod(bound, _requestDrafts.GetValueOrDefault(key));
+        ScheduleStateSave();
+    }
+
+    private void SelectMethod(BoundMethod bound, SavedRequestDraft? draft = null)
+    {
         _selectedDocument = bound.Document;
         _selectedMethod = bound.Method;
         UpdateFileLabel();
         MethodTitle.Text = bound.Method.Name;
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
         var mockRequest = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
-        RequestEditor.Text = mockRequest;
+        var isStreaming = bound.Method.ClientStreaming || bound.Method.ServerStreaming;
+        RequestEditor.Text = isStreaming ? mockRequest : draft?.Text ?? mockRequest;
         RequestHint.Text = bound.Document.Messages.TryGetValue(bound.Method.Input, out var inputMessage)
             ? string.Join(" · ", new[]
             {
@@ -635,7 +712,6 @@ public partial class MainWindow : Window
             : "· edit values before sending";
         ResponseEditor.Text = "";
         ResponseHint.Text = "· response will appear here";
-        var isStreaming = bound.Method.ClientStreaming || bound.Method.ServerStreaming;
         UnaryBody.IsVisible = !isStreaming;
         StreamingBody.IsVisible = isStreaming;
         var isDuplex = bound.Method.ClientStreaming && bound.Method.ServerStreaming;
@@ -645,9 +721,15 @@ public partial class MainWindow : Window
         SendStreamMessageButton.IsEnabled = false;
         UpdateCallButtonContent(isStreaming);
         _streamRequests.Clear();
-        if (bound.Method.ClientStreaming) _streamRequests.Add(mockRequest);
-        _selectedStreamRequest = 0;
-        StreamRequestEditor.Text = mockRequest;
+        if (bound.Method.ClientStreaming)
+        {
+            if (draft?.StreamMessages is { Count: > 0 } messages) _streamRequests.AddRange(messages);
+            else _streamRequests.Add(mockRequest);
+        }
+        _selectedStreamRequest = Math.Clamp(draft?.StreamTab ?? 0, 0, Math.Max(0, _streamRequests.Count - 1));
+        StreamRequestEditor.Text = bound.Method.ClientStreaming
+            ? _streamRequests[_selectedStreamRequest]
+            : isStreaming ? draft?.Text ?? mockRequest : mockRequest;
         _streamResponses.Clear();
         _selectedStreamResponse = 0;
         StreamResponseEditor.Text = "";
@@ -666,7 +748,32 @@ public partial class MainWindow : Window
         AddStreamMessageButton.IsVisible = bound.Method.ClientStreaming;
         RenderStreamRequestTabs();
         RenderStreamResponseTabs();
-        SetStatus($"Request model generated · {bound.Method.Input}", "SuccessBrush");
+        SetStatus(draft is null ? $"Request model generated · {bound.Method.Input}" : "Request draft restored", "SuccessBrush");
+    }
+
+    private void RestoreRequestDrafts(AppState state)
+    {
+        if (state.RequestDraft is { } previous) _requestDrafts[previous.Key] = previous;
+        foreach (var draft in state.RequestDrafts ?? []) _requestDrafts[draft.Key] = draft;
+
+        var selected = state.SelectedMethod ?? state.RequestDraft?.Key;
+        if (selected is null) return;
+        var document = _documents.FirstOrDefault(selected.MatchesDocument);
+        var method = document?.Methods.FirstOrDefault(item => item.Service == selected.Service && item.Name == selected.Method);
+        if (document is not null && method is not null)
+            SelectMethod(new BoundMethod(document, method), _requestDrafts.GetValueOrDefault(selected));
+    }
+
+    private MethodKey? SaveCurrentRequestDraft()
+    {
+        if (_selectedDocument is not { } document || _selectedMethod is not { } method) return null;
+        SaveCurrentStreamRequest();
+        var draft = new SavedRequestDraft(document.SourcePath, document.Name, document.Package, method.Service, method.Name,
+            method.ClientStreaming ? null : (method.ServerStreaming ? StreamRequestEditor.Text : RequestEditor.Text) ?? "",
+            method.ClientStreaming ? [.. _streamRequests] : null, _selectedStreamRequest);
+        var key = draft.Key;
+        _requestDrafts[key] = draft;
+        return key;
     }
 
     private void FormatRequest_Click(object? sender, RoutedEventArgs e)
@@ -720,8 +827,14 @@ public partial class MainWindow : Window
 
     private void StreamRequestEditor_TextChanged(object? sender, TextChangedEventArgs e)
     {
+        SaveCurrentStreamRequest();
+        if (_selectedMethod is { ClientStreaming: true } or { ServerStreaming: true }) ScheduleStateSave();
+    }
+
+    private void SaveCurrentStreamRequest()
+    {
         if (_selectedMethod?.ClientStreaming == true && _selectedStreamRequest < _streamRequests.Count)
-            _streamRequests[_selectedStreamRequest] = StreamRequestEditor.Text ?? "{}";
+            _streamRequests[_selectedStreamRequest] = StreamRequestEditor.Text ?? "";
     }
 
     private void InteractiveStreamMode_Changed(object? sender, RoutedEventArgs e)
@@ -786,28 +899,34 @@ public partial class MainWindow : Window
     private void AddStreamMessage_Click(object? sender, RoutedEventArgs e)
     {
         if (_selectedDocument is null || _selectedMethod?.ClientStreaming != true) return;
+        SaveCurrentStreamRequest();
         _streamRequests.Add(JsonSerializer.Serialize(
             CreateMock(_selectedDocument, _selectedMethod.Input, new HashSet<string>(), _streamRequests.Count + 1), StateJsonOptions));
         _selectedStreamRequest = _streamRequests.Count - 1;
         RenderStreamRequestTabs();
         StreamRequestEditor.Text = _streamRequests[_selectedStreamRequest];
+        ScheduleStateSave();
     }
 
     private void RemoveStreamMessage_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: int index } || _streamRequests.Count <= 1) return;
+        if (sender is not Button { Tag: int index } || _streamRequests.Count <= 1 || index < 0 || index >= _streamRequests.Count) return;
+        SaveCurrentStreamRequest();
         _streamRequests.RemoveAt(index);
         _selectedStreamRequest = Math.Clamp(_selectedStreamRequest > index ? _selectedStreamRequest - 1 : _selectedStreamRequest, 0, _streamRequests.Count - 1);
         RenderStreamRequestTabs();
         StreamRequestEditor.Text = _streamRequests[_selectedStreamRequest];
+        ScheduleStateSave();
     }
 
     private void SelectStreamRequest_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: int index } || index < 0 || index >= _streamRequests.Count) return;
+        SaveCurrentStreamRequest();
         _selectedStreamRequest = index;
         RenderStreamRequestTabs();
         StreamRequestEditor.Text = _streamRequests[index];
+        ScheduleStateSave();
     }
 
     private void RenderStreamRequestTabs()
@@ -1193,14 +1312,14 @@ public partial class MainWindow : Window
 
     private void ScheduleStateSave()
     {
-        _addressSaveCancellation?.Cancel();
-        _addressSaveCancellation?.Dispose();
-        _addressSaveCancellation = new CancellationTokenSource();
-        var token = _addressSaveCancellation.Token;
-        _ = SaveAddressAfterDelayAsync(token);
+        if (_isClosed) return;
+        _stateSaveCancellation?.Cancel();
+        _stateSaveCancellation?.Dispose();
+        _stateSaveCancellation = new CancellationTokenSource();
+        _ = SaveStateAfterDelayAsync(_stateSaveCancellation.Token);
     }
 
-    private async Task SaveAddressAfterDelayAsync(CancellationToken cancellationToken)
+    private async Task SaveStateAfterDelayAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -1208,30 +1327,56 @@ public partial class MainWindow : Window
             await SaveStateAsync(cancellationToken);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { SetStatus($"Could not save server address: {ex.Message}", "ErrorBrush"); }
+        catch (Exception ex) { SetStatus($"Could not save workspace: {ex.Message}", "ErrorBrush"); }
     }
 
-    private async Task SaveStateAsync(CancellationToken cancellationToken = default)
+    private void SaveStateOnClosing(object? sender, WindowClosingEventArgs e)
     {
-        await _saveLock.WaitAsync(cancellationToken);
+        if (e.Cancel) return;
+        _stateSaveCancellation?.Cancel();
+        _stateSaveCancellation?.Dispose();
+        _stateSaveCancellation = null;
+        try { SaveStateAsync().GetAwaiter().GetResult(); }
+        catch (Exception ex) { Debug.WriteLine($"Could not save workspace on closing: {ex.Message}"); }
+    }
+
+    private Task SaveStateAsync(CancellationToken cancellationToken = default)
+    {
+        CaptureEditorSplits();
+        var selectedMethod = SaveCurrentRequestDraft();
+        var state = new AppState
+        {
+            Address = GetServerAddress(),
+            Theme = _isLightTheme ? "Light" : "Dark",
+            StackEditors = _stackEditors,
+            EditorSplits = _editorSplits,
+            SelectedMethod = selectedMethod,
+            RequestDrafts = _requestDrafts.Values.ToList(),
+            Protos = _documents.Select(ToSavedProto).ToList(),
+            Metadata = _metadata.ToList(),
+            ServerCertificate = _serverCertificate
+        };
+        return WriteStateAsync(JsonSerializer.Serialize(state, StateJsonOptions), cancellationToken);
+    }
+
+    private async Task WriteStateAsync(string json, CancellationToken cancellationToken)
+    {
+        await _saveLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var temporaryPath = _statePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var directory = Path.GetDirectoryName(_statePath)!;
-            Directory.CreateDirectory(directory);
-            var state = new AppState
-            {
-                Address = GetServerAddress(),
-                Theme = _isLightTheme ? "Light" : "Dark",
-                StackEditors = _stackEditors,
-                Protos = _documents.Select(ToSavedProto).ToList(),
-                Metadata = _metadata.ToList(),
-                ServerCertificate = _serverCertificate
-            };
-            var temporaryPath = _statePath + ".tmp";
-            await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(state, StateJsonOptions), cancellationToken);
+            Directory.CreateDirectory(Path.GetDirectoryName(_statePath)!);
+            await File.WriteAllTextAsync(temporaryPath, json, cancellationToken).ConfigureAwait(false);
             File.Move(temporaryPath, _statePath, true);
         }
-        finally { _saveLock.Release(); }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
+            finally { _saveLock.Release(); }
+        }
     }
 
     private void SetStatus(string text, string brushKey)
@@ -1244,12 +1389,36 @@ public partial class MainWindow : Window
         Dictionary<string, ProtoMessage> Messages, Dictionary<string, ProtoEnum> Enums, List<ServiceMethod> Methods,
         Dictionary<string, string> Imports);
     private sealed record BoundMethod(ProtoDocument Document, ServiceMethod Method);
+    private sealed record MethodKey(string? SourcePath, string? FileName, string Package, string Service, string Method)
+    {
+        private static string? NormalizePath(string? path) => OperatingSystem.IsWindows() ? path?.ToUpperInvariant() : path;
+
+        public static MethodKey Create(string? sourcePath, string fileName, string package, string service, string method) =>
+            new(NormalizePath(sourcePath), sourcePath is null ? fileName : null, package, service, method);
+
+        public bool MatchesFile(ProtoDocument document) =>
+            SourcePath == NormalizePath(document.SourcePath) && (SourcePath is not null || FileName == document.Name);
+
+        public bool MatchesDocument(ProtoDocument document) => Package == document.Package && MatchesFile(document);
+    }
+
+    private sealed record SavedRequestDraft(string? SourcePath, string FileName, string Package, string Service,
+        string Method, string? Text, List<string>? StreamMessages, int StreamTab)
+    {
+        [JsonIgnore]
+        public MethodKey Key => MethodKey.Create(SourcePath, FileName, Package, Service, Method);
+    }
     private sealed class AppState
     {
         public AppState() { }
         public string Address { get; set; } = "localhost:50051";
         public string Theme { get; set; } = "Dark";
         public bool StackEditors { get; set; }
+        public Dictionary<string, double>? EditorSplits { get; set; }
+        public MethodKey? SelectedMethod { get; set; }
+        public List<SavedRequestDraft>? RequestDrafts { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SavedRequestDraft? RequestDraft { get; set; }
         public List<SavedProto> Protos { get; set; } = [];
         public List<MetadataEntry> Metadata { get; set; } = [];
         public SavedCertificate? ServerCertificate { get; set; }

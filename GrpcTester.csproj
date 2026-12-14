@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ApplicationIcon>Assets/Branding/app-icon-square-g.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Version>0.1.0</Version>
     <AssemblyVersion>0.1.0.0</AssemblyVersion>
     <FileVersion>0.1.0.0</FileVersion>
