@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         public JsonNode? Value => Parent is null ? Anchor : Property is null ? null : Parent[Property];
     }
-    private sealed record BadgeCaption(string Text, string Path, BadgeKind Kind, string? Label = null);
+    private sealed record BadgeCaption(string Text, string Path, BadgeKind Kind, string? Label = null, bool CanManage = false);
     private ContextMenu? _fieldMenu;
 
     private TextBox? _timestampEditor;
@@ -30,10 +30,12 @@ public partial class MainWindow
     private bool _timestampUseLocal;
     private DateTimeOffset _timestampDisplayedInstant;
 
-    private static bool HasAnnotatedField(string type, ProtoDocument document, bool includeChoices, HashSet<string> visited) =>
-        type is TimestampType or GrpcWireCodec.DurationType or GrpcWireCodec.AnyType || (includeChoices && (type == "bool" || document.Enums.ContainsKey(type))) || (visited.Add(type) && document.Messages.TryGetValue(type, out var message)
-            && message.Fields.Any(field => (includeChoices && (field.OneofGroup is not null || field.Repeated || field.MapKeyType is not null))
-                || HasAnnotatedField(field.Type, document, includeChoices, visited)));
+    private static bool HasRequestBadge(string type, ProtoDocument document, HashSet<string> visited) =>
+        type is TimestampType or GrpcWireCodec.DurationType or GrpcWireCodec.AnyType or "bool" || IsBytesType(type) ||
+        document.Enums.ContainsKey(type) ||
+        (visited.Add(type) && document.Messages.TryGetValue(type, out var message)
+            && message.Fields.Any(field => field.Repeated || field.MapKeyType is not null || field.OneofGroup is not null
+                || HasRequestBadge(field.Type, document, visited)));
 
     private static string JsonPropertyName(JsonObject obj, string name)
     {
@@ -52,6 +54,11 @@ public partial class MainWindow
         if (type == GrpcWireCodec.DurationType && node is JsonValue duration)
         {
             yield return new(path, duration, BadgeKind.Duration);
+            yield break;
+        }
+        if (IsBytesType(type) && node is JsonValue bytes && bytes.TryGetValue<string>(out _))
+        {
+            yield return new(path, bytes, BadgeKind.Bytes);
             yield break;
         }
         if (type == GrpcWireCodec.AnyType && node is JsonObject any)
@@ -134,14 +141,18 @@ public partial class MainWindow
     private void JsonBadge_EditRequested(object? sender, JsonFieldOverlay.BadgeEdit edit)
     {
         if (sender is not JsonFieldOverlay { TemplatedParent: TextBox editor } overlay) return;
-        if (edit.Annotation.Kind == BadgeKind.Timestamp)
+        if (edit.Annotation.Kind == BadgeKind.JsonPreview)
+            OpenResponseJsonPreview(editor, edit.Annotation);
+        else if (edit.Annotation.Kind == BadgeKind.Timestamp)
             OpenTimestamp(editor, edit.Annotation.Path);
         else if (edit.Annotation.Kind == BadgeKind.Duration)
             OpenDuration(editor, edit.Annotation);
+        else if (edit.Annotation.Kind == BadgeKind.Bytes)
+            OpenBytes(editor, edit.Annotation);
         else if (edit.Annotation.Kind == BadgeKind.Any)
             OpenAny(editor, edit.Annotation.Path);
         else if (edit.Annotation.Kind is BadgeKind.Repeated or BadgeKind.Map)
-            EditCollection(editor, edit.Annotation);
+            EditCollection(editor, edit.Annotation, edit.ManageCollection);
         else if (overlay.TranslatePoint(edit.Bounds.TopLeft, editor) is { } position)
             EditJsonChoice(editor, edit.Annotation, new Rect(position, edit.Bounds.Size));
     }
@@ -483,12 +494,13 @@ public partial class MainWindow
         if (editor.Text is not { Length: > 0 } json || _selectedDocument is not { } document || _selectedMethod is not { } method)
             return;
         var type = response ? method.Output : method.Input;
-        if (!HasAnnotatedField(type, document, !response, [])) return;
+        if (!response && !HasRequestBadge(type, document, [])) return;
 
         try
         {
             var root = JsonNode.Parse(json);
             var captions = new Dictionary<JsonNode, List<BadgeCaption>>(ReferenceEqualityComparer.Instance);
+            if (response) AddResponseCaptions(root, "$", captions);
             foreach (var field in FindAnnotatedFields(root, type, "$", document))
             {
                 BadgeCaption caption;
@@ -508,13 +520,28 @@ public partial class MainWindow
                         caption = new("Set duration", field.Path, BadgeKind.Duration, "Set duration");
                     else continue;
                 }
+                else if (field.Kind == BadgeKind.Bytes && field.Value is JsonValue literal && literal.TryGetValue<string>(out var encoded))
+                {
+                    if (TryDecodeBytes(encoded, BytesFormat.Base64, out var data))
+                    {
+                        var count = FormatByteCount(data.Length);
+                        caption = new(response ? "View bytes" : "Edit bytes", field.Path, BadgeKind.Bytes, count);
+                    }
+                    else if (!response)
+                        caption = new("Edit bytes", field.Path, BadgeKind.Bytes, "Invalid Base64");
+                    else continue;
+                }
                 else if (field.Kind == BadgeKind.Any && field.Value is JsonObject any)
                 {
                     var anyType = ReadAnyType(any);
                     var label = anyType is null ? "Choose Any type" : $"Any · {anyType[(anyType.LastIndexOf('.') + 1)..]}";
                     caption = new(anyType ?? label, field.Path, BadgeKind.Any, label);
                 }
-                else if (response) continue;
+                else if (response)
+                {
+                    if (field.Kind != BadgeKind.Map || field.Value is not JsonObject map) continue;
+                    caption = CollectionCountCaption(field.Path, map.Count, "entry", "entries");
+                }
                 else if (field.Kind == BadgeKind.Enum) caption = new("Choose enum value", field.Path, BadgeKind.Enum);
                 else if (field.Kind == BadgeKind.Boolean) caption = new("Toggle true or false", field.Path, BadgeKind.Boolean, "Toggle");
                 else if (field.Kind == BadgeKind.OptionalBoolean)
@@ -529,13 +556,21 @@ public partial class MainWindow
                 else if (field.Kind is BadgeKind.Repeated or BadgeKind.Map)
                 {
                     var action = field.Kind == BadgeKind.Map ? "+ Entry" : "+ Item";
-                    var label = field.Value is null ? $"{action} · {field.Property}" : action;
-                    caption = new($"Add to {field.Path}", field.Path, field.Kind, label);
+                    var value = field.Value;
+                    var count = value switch
+                    {
+                        JsonArray items => items.Count,
+                        JsonObject entries => entries.Count,
+                        _ => 0
+                    };
+                    var label = $"{action} · {count}";
+                    if (value is null) label += $" · {field.Property}";
+                    var tip = count == 0 ? $"Add to {field.Path}" : $"Add to {field.Path} · use the arrow to edit or remove";
+                    caption = new(tip, field.Path, field.Kind, label, CanManage: count > 0);
                 }
                 else continue;
 
-                if (!captions.TryGetValue(field.Anchor, out var list)) captions.Add(field.Anchor, list = []);
-                list.Add(caption);
+                AddBadgeCaption(captions, field.Anchor, caption);
             }
             if (captions.Count == 0) return;
             JsonFieldOverlay.SetAnnotations(editor, LocateBadges(json, root, captions));
@@ -544,6 +579,46 @@ public partial class MainWindow
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
             // JSON can be incomplete during editing, or the response can contain a transport error.
+        }
+    }
+
+    private static BadgeCaption CollectionCountCaption(string path, int count, string singular, string plural)
+    {
+        var text = $"{count} {(count == 1 ? singular : plural)}";
+        return new(text, path, BadgeKind.CollectionCount, text);
+    }
+
+    private static void AddBadgeCaption(Dictionary<JsonNode, List<BadgeCaption>> captions, JsonNode anchor, BadgeCaption caption)
+    {
+        if (!captions.TryGetValue(anchor, out var list)) captions.Add(anchor, list = []);
+        list.Add(caption);
+    }
+
+    private static void AddResponseCaptions(JsonNode? node, string path, Dictionary<JsonNode, List<BadgeCaption>> captions)
+    {
+        if (node is JsonArray array)
+        {
+            AddBadgeCaption(captions, array, CollectionCountCaption(path, array.Count, "item", "items"));
+            for (var i = 0; i < array.Count; i++)
+                AddResponseCaptions(array[i], $"{path}[{i}]", captions);
+        }
+        else if (node is JsonObject obj)
+        {
+            foreach (var (name, value) in obj)
+                AddResponseCaptions(value, $"{path}.{name}", captions);
+        }
+        else if (node is JsonValue value && value.TryGetValue<string>(out var text) &&
+                 text.AsSpan().TrimStart() is ['{' or '[', ..])
+        {
+            try
+            {
+                using var embedded = JsonDocument.Parse(text);
+                AddBadgeCaption(captions, value, new("View formatted JSON", path, BadgeKind.JsonPreview, "View JSON"));
+            }
+            catch (JsonException)
+            {
+                // This string starts with a JSON delimiter but is ordinary response text.
+            }
         }
     }
 
@@ -562,7 +637,7 @@ public partial class MainWindow
         {
             charOffset += Encoding.UTF8.GetCharCount(utf8.AsSpan(previous, position - previous));
             var length = Encoding.UTF8.GetCharCount(utf8.AsSpan(position, byteLength));
-            annotations.Add(new(charOffset, caption.Text, caption.Path, caption.Kind, length, caption.Label));
+            annotations.Add(new(charOffset, caption.Text, caption.Path, caption.Kind, length, caption.Label, caption.CanManage));
             previous = position;
         }
         return annotations;

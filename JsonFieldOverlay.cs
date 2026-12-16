@@ -9,9 +9,10 @@ namespace GrpcTester;
 
 public sealed class JsonFieldOverlay : Control
 {
-    public enum BadgeKind { Timestamp, Duration, Any, Enum, Boolean, OptionalBoolean, Oneof, Repeated, Map }
-    public sealed record Annotation(int Offset, string Text, string Path, BadgeKind Kind, int Length, string? Label = null);
-    public sealed record BadgeEdit(Annotation Annotation, Rect Bounds);
+    public enum BadgeKind { Timestamp, Duration, Any, Enum, Boolean, OptionalBoolean, Oneof, Repeated, Map, CollectionCount, JsonPreview, Bytes }
+    public sealed record Annotation(int Offset, string Text, string Path, BadgeKind Kind, int Length, string? Label = null, bool CanManage = false);
+    public sealed record BadgeEdit(Annotation Annotation, Rect Bounds, bool ManageCollection = false);
+    private const double CollectionActionsWidth = 18;
     public event EventHandler<BadgeEdit>? EditRequested;
     private readonly List<(Rect Bounds, Annotation Annotation)> _visibleBadges = [];
 
@@ -98,28 +99,36 @@ public sealed class JsonFieldOverlay : Control
             if (y + line.Height <= 0 || y >= viewport.Height) continue;
 
             var x = line.WidthIncludingTrailingWhitespace + 8 - scroll.Offset.X;
-            if (x < 0) continue;
+            var badgePlaced = false;
             foreach (var annotation in group)
             {
-                var dropDown = annotation.Kind is BadgeKind.Enum or BadgeKind.OptionalBoolean or BadgeKind.Oneof;
+                var dropDown = annotation.CanManage || annotation.Kind is BadgeKind.Enum or BadgeKind.OptionalBoolean or BadgeKind.Oneof;
                 using var label = annotation.Label is { } text
                     ? new TextLayout(text, new Typeface(FontFamily.Default), 10, foreground) : null;
-                var width = (label is null ? 0 : label.Width + 10) + (dropDown ? (label is null ? 20 : 10) : 0);
-                if (x + width + 1 > viewport.Width) break;
+                var arrowWidth = annotation.CanManage ? CollectionActionsWidth : dropDown ? (label is null ? 20 : 10) : 0;
+                var width = (label is null ? 0 : label.Width + 10) + arrowWidth;
+                var badgeX = x;
+                if (!badgePlaced && annotation.Kind is BadgeKind.JsonPreview or BadgeKind.Bytes)
+                    badgeX = Math.Clamp(x, 0, Math.Max(0, viewport.Width - width - 2));
+                if (badgeX < 0 || badgeX + width + 1 > viewport.Width) continue;
                 var height = label is null ? 14 : label.Height + 2;
                 var top = y + (line.Height - height) / 2;
-                var bounds = new Rect(x, top, width, height);
+                var bounds = new Rect(badgeX, top, width, height);
                 context.DrawRectangle(background, border, bounds, 3, 3);
                 _visibleBadges.Add((bounds, annotation));
-                if (label is not null) label.Draw(context, new Point(x + 5, top + 1));
+                if (label is not null) label.Draw(context, new Point(badgeX + 5, top + 1));
                 if (dropDown)
                 {
-                    var center = new Point(bounds.Right - (label is null ? 10 : 8), bounds.Center.Y);
+                    if (annotation.CanManage)
+                        context.DrawLine(border, new Point(bounds.Right - CollectionActionsWidth, bounds.Y + 2),
+                            new Point(bounds.Right - CollectionActionsWidth, bounds.Bottom - 2));
+                    var center = new Point(bounds.Right - (annotation.CanManage ? CollectionActionsWidth / 2 : label is null ? 10 : 8), bounds.Center.Y);
                     var tip = new Point(center.X, center.Y + 2);
                     context.DrawLine(chevron, new Point(center.X - 3, center.Y - 1), tip);
                     context.DrawLine(chevron, tip, new Point(center.X + 3, center.Y - 1));
                 }
-                x += width + 4;
+                badgePlaced = true;
+                x = bounds.Right + 4;
             }
         }
     }
@@ -129,17 +138,18 @@ public sealed class JsonFieldOverlay : Control
 
     private void BadgePressed(object? sender, PointerPressedEventArgs e)
     {
-        if (TemplatedParent is not TextBox { IsReadOnly: false, IsEnabled: true } editor
+        if (TemplatedParent is not TextBox { IsEnabled: true } editor
             || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         var point = e.GetPosition(this);
         if (Scroll is not { } scroll || !new Rect(scroll.Viewport).Contains(point)
             || Presenter is not { } presenter || !string.IsNullOrEmpty(presenter.PreeditText)) return;
         foreach (var (bounds, annotation) in _visibleBadges)
         {
+            if (editor.IsReadOnly && annotation.Kind is not (BadgeKind.JsonPreview or BadgeKind.Bytes)) continue;
             if (!bounds.Contains(point) || GetAnnotations(editor)?.Contains(annotation) != true) continue;
             e.Handled = true;
             ToolTip.SetTip(presenter, null);
-            EditRequested?.Invoke(this, new(annotation, bounds));
+            EditRequested?.Invoke(this, new(annotation, bounds, annotation.CanManage && point.X >= bounds.Right - CollectionActionsWidth));
             return;
         }
     }

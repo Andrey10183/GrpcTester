@@ -18,6 +18,7 @@
           <SolidColorBrush x:Key="HintBrush" Color="#959EA9"/>
           <SolidColorBrush x:Key="InfoBrush" Color="#58A6FF"/>
           <SolidColorBrush x:Key="TealAccentBrush" Color="#4DD8C5"/>
+          <SolidColorBrush x:Key="RpcPathBrush" Color="#8ABDB8"/>
           <SolidColorBrush x:Key="SyntaxLiteralBrush" Color="#D2A8FF"/>
           <SolidColorBrush x:Key="ProtoMessageNameBrush" Color="#52D4DA"/>
           <SolidColorBrush x:Key="ProtoServiceNameBrush" Color="#FFA9C9"/>
@@ -42,6 +43,7 @@
           <SolidColorBrush x:Key="HintBrush" Color="#55616D"/>
           <SolidColorBrush x:Key="InfoBrush" Color="#095DB5"/>
           <SolidColorBrush x:Key="TealAccentBrush" Color="#08796E"/>
+          <SolidColorBrush x:Key="RpcPathBrush" Color="#356861"/>
           <SolidColorBrush x:Key="SyntaxLiteralBrush" Color="#6639A6"/>
           <SolidColorBrush x:Key="ProtoMessageNameBrush" Color="#006973"/>
           <SolidColorBrush x:Key="ProtoServiceNameBrush" Color="#A53868"/>

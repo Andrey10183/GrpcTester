@@ -18,6 +18,8 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.8" />
     <PackageReference Include="Grpc.Net.Client" Version="2.67.0" />
     <PackageReference Include="protobuf-net.Reflection" Version="3.4.40" />
+    <!-- Avalonia brings in 0.21.2. The patch for CVE-2026-39959 is in 0.21.3. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets/Branding/app-icon-square-g.png" />

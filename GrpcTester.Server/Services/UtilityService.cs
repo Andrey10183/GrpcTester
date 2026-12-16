@@ -13,6 +13,12 @@ public sealed class UtilityService : GrpcTester.Server.UtilityService.UtilitySer
             Length = request.Text.Length
         });
 
+    public override Task<SampleJsonResponse> GetSampleJson(SampleJsonRequest request, ServerCallContext context) =>
+        Task.FromResult(new SampleJsonResponse
+        {
+            Json = """{"name":"Demo","active":true,"items":[{"id":1,"tags":["alpha","beta"]},{"id":2,"tags":[]}],"meta":{"count":2}}"""
+        });
+
     public override Task<TimeResponse> GetTime(TimeRequest request, ServerCallContext context)
     {
         var utc = DateTime.UtcNow;

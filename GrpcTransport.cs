@@ -61,7 +61,7 @@ internal static class GrpcTransport
             if (!request.Headers.TryAddWithoutValidation(key, item.Value))
                 throw new InvalidDataException($"Could not add metadata '{key}' to the request.");
         }
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
         var body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
         var status = GetHeader(response, "grpc-status");
         var message = GetHeader(response, "grpc-message");
@@ -69,12 +69,12 @@ internal static class GrpcTransport
             throw new GrpcCallException($"gRPC status {status}: {WebUtility.UrlDecode(message ?? "Unknown error")}");
         if (!response.IsSuccessStatusCode)
             throw new GrpcCallException($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}. Check the server address and HTTP/2 configuration.");
-        if (status is null && body.Length == 0)
-            throw new GrpcCallException("The server did not return gRPC trailers (grpc-status). Check that the address points to a gRPC endpoint.");
+        if (status is null)
+            throw new GrpcCallException("The server did not return grpc-status. Check that the address points to a gRPC endpoint.");
 
         var protobufResponse = Unframe(body);
         var decoded = GrpcWireCodec.Decode(protobufResponse, responseMessage, messages, enums);
-        return new GrpcCallResult(decoded, uri, status ?? "0");
+        return new GrpcCallResult(decoded, uri, status);
     }
 
     internal static Metadata CreateGrpcMetadata(IReadOnlyList<GrpcMetadata> items)

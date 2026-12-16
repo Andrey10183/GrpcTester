@@ -28,7 +28,7 @@ public partial class MainWindow : Window
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static readonly Geometry PreviewFileIcon = Geometry.Parse("M2 1 H11 L16 6 V17 H2 Z M11 1 V6 H16 M6 9 H12 M6 13 H12");
     private static readonly Geometry TrashIcon = Geometry.Parse("M2 5 H16 M4 5 L5 17 H13 L14 5 M6 5 V1 H12 V5 M7.5 8 V14 M10.5 8 V14");
-    private readonly List<ProtoDocument> _documents = [];
+    private List<ProtoDocument> _documents => _activeWorkspace.Documents;
     private readonly List<MetadataEntry> _metadata = [];
     private readonly List<string> _streamRequests = [];
     private readonly List<string> _streamResponses = [];
@@ -44,11 +44,15 @@ public partial class MainWindow : Window
     private int _selectedStreamRequest;
     private int _selectedStreamResponse;
     private GrpcDuplexSession? _activeDuplexSession;
-    private long _duplexStartedAt;
+    private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    private CancellationTokenSource? _callCancellation;
+    private bool _callCancelledByUser;
     private bool _isLightTheme;
     private bool _stackEditors;
     private bool _isClosed;
     private Button? _previewOpener;
+    private TextBox? _responseJsonPreviewOpener;
+    private readonly Dictionary<Button, CancellationTokenSource> _previewCopyOperations = [];
     private sealed record ErrorSource(string Name, string Content, int Line, int Column);
     private ErrorSource? _errorSource;
 
@@ -62,26 +66,24 @@ public partial class MainWindow : Window
     {
         _statePath = statePath;
         InitializeComponent();
+        InitializeWorkspacesMenu();
         RemoveCertificateIcon.Data = TrashIcon;
         ServiceTree.Tapped += ProtoTree_Tapped;
         InitializeTimestampInputs();
         ProtoPreview.AddHandler(KeyDownEvent, ProtoPreview_KeyDown, RoutingStrategies.Tunnel);
+        ResponseJsonPreview.AddHandler(KeyDownEvent, ResponseJsonPreview_KeyDown, RoutingStrategies.Tunnel);
         Title = $"gRPC Tester v{_applicationVersion}";
         AboutVersion.Text = Title;
         _callButtonDefaultContent = CallButton.Content;
-        RestoreState();
+        RestoreWorkspaces();
+        Opened += (_, _) => ScheduleSelectedRpcReveal();
         ThemeSwitch.IsChecked = _isLightTheme;
         ThemeSwitch.IsCheckedChanged += ThemeSwitch_Changed;
-        HorizontalLayoutOption.IsChecked = !_stackEditors;
-        VerticalLayoutOption.IsChecked = _stackEditors;
-        ApplyEditorLayout();
         HorizontalLayoutOption.IsCheckedChanged += EditorLayoutOption_Changed;
         VerticalLayoutOption.IsCheckedChanged += EditorLayoutOption_Changed;
-        UpdateCertificateUi();
         CertificateButton.PointerEntered += (_, _) => UpdateCertificateUi();
         Activated += (_, _) => UpdateCertificateUi();
         AddressTlsSwitch.IsCheckedChanged += AddressTlsSwitch_Changed;
-        RenderMetadataRows();
         AddressBox.TextChanged += AddressBox_TextChanged;
         StreamRequestEditor.TextChanged += StreamRequestEditor_TextChanged;
         RequestEditor.TextChanged += (_, _) =>
@@ -92,66 +94,20 @@ public partial class MainWindow : Window
         StreamRequestEditor.TextChanged += (_, _) => UpdateJsonAnnotations(StreamRequestEditor, response: false);
         ResponseEditor.TextChanged += (_, _) => UpdateJsonAnnotations(ResponseEditor, response: true);
         StreamResponseEditor.TextChanged += (_, _) => UpdateJsonAnnotations(StreamResponseEditor, response: true);
-        foreach (var divider in new[] { UnaryDivider, StreamDivider })
+        foreach (var divider in new[] { UnaryDivider, StreamDivider, WorkspaceDivider })
         {
             divider.DragCompleted += (_, _) => ScheduleStateSave();
-            divider.AddHandler(KeyUpEvent, EditorDivider_KeyUp, handledEventsToo: true);
+            divider.AddHandler(KeyUpEvent, Divider_KeyUp, handledEventsToo: true);
         }
         Closing += SaveStateOnClosing;
         Closed += (_, _) =>
         {
             _isClosed = true;
-            _activeDuplexSession?.Dispose();
+            _callCancellation?.Cancel();
+            CloseReflectionPanel();
+            ResetPreviewCopyFeedback(ProtoPreviewCopy);
+            ResetPreviewCopyFeedback(ResponseJsonPreviewCopy);
         };
-    }
-
-    private void RestoreState()
-    {
-        if (!File.Exists(_statePath))
-        {
-            _documents.Add(ParseProto("sample.proto", null, SampleProto));
-            RenderProtoTree();
-            return;
-        }
-
-        try
-        {
-            var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(_statePath)) ?? new AppState();
-            _isLightTheme = string.Equals(state.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            ApplyTheme();
-            _stackEditors = state.StackEditors;
-            foreach (var (key, ratio) in state.EditorSplits ?? [])
-                if (double.IsFinite(ratio) && ratio is > 0 and < 1) _editorSplits[key] = ratio;
-            AddressBox.Text = state.Address;
-            NormalizeAddressInput();
-            _metadata.AddRange(state.Metadata ?? []);
-            if (state.ServerCertificate is not null)
-            {
-                try
-                {
-                    using var certificate = LoadCertificate(Convert.FromBase64String(state.ServerCertificate.DataBase64));
-                    state.ServerCertificate.Details = DescribeCertificate(certificate);
-                    _serverCertificate = state.ServerCertificate;
-                }
-                catch { _serverCertificate = null; }
-            }
-            foreach (var saved in state.Protos)
-            {
-                try { _documents.Add(ParseProto(saved.Name, saved.SourcePath, saved.Content, state.Protos, saved.Imports)); }
-                catch { /* Skip a damaged proto file and keep the other saved entries available. */ }
-            }
-            RestoreRequestDrafts(state);
-            RenderProtoTree();
-            if (_documents.Count != state.Protos.Count)
-                SetStatus("Some saved .proto files could not be read", "WarningBrush");
-        }
-        catch (Exception ex)
-        {
-            AddressBox.Text = "localhost:50051";
-            AddressTlsSwitch.IsChecked = false;
-            RenderProtoTree();
-            SetStatus($"Could not load local settings: {ex.Message}", "ErrorBrush");
-        }
     }
 
     private void Settings_Click(object? sender, RoutedEventArgs e)
@@ -197,7 +153,7 @@ public partial class MainWindow : Window
 
     private async void EditorLayoutOption_Changed(object? sender, RoutedEventArgs e)
     {
-        if (sender is not RadioButton { IsChecked: true }) return;
+        if (_restoringWorkspace || sender is not RadioButton { IsChecked: true }) return;
         var stacked = sender == VerticalLayoutOption;
         if (_stackEditors == stacked) return;
         CaptureEditorSplits();
@@ -238,7 +194,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void EditorDivider_KeyUp(object? sender, KeyEventArgs e)
+    private void Divider_KeyUp(object? sender, KeyEventArgs e)
     {
         if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down) ScheduleStateSave();
     }
@@ -284,6 +240,7 @@ public partial class MainWindow : Window
 
     private async void AddCertificate_Click(object? sender, RoutedEventArgs e)
     {
+        var workspace = _activeWorkspace;
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Select a server or CA certificate",
@@ -295,15 +252,21 @@ public partial class MainWindow : Window
         {
             var bytes = await File.ReadAllBytesAsync(files[0].Path.LocalPath);
             using var certificate = LoadCertificate(bytes);
-            _serverCertificate = new SavedCertificate
+            var saved = new SavedCertificate
             {
                 Name = files[0].Name,
                 DataBase64 = Convert.ToBase64String(certificate.RawData),
                 Details = DescribeCertificate(certificate)
             };
-            UpdateCertificateUi();
+            if (_isClosed || !_workspaces.Contains(workspace)) return;
+            if (ReferenceEquals(workspace, _activeWorkspace))
+            {
+                _serverCertificate = saved;
+                UpdateCertificateUi();
+                SetStatus($"Certificate {files[0].Name} added for TLS validation", "SuccessBrush");
+            }
+            else workspace.State.ServerCertificate = saved;
             await SaveStateAsync();
-            SetStatus($"Certificate {files[0].Name} added for TLS validation", "SuccessBrush");
         }
         catch (Exception ex) { SetStatus($"Could not load certificate: {ex.Message}", "ErrorBrush"); }
     }
@@ -398,31 +361,72 @@ public partial class MainWindow : Window
             : X509CertificateLoader.LoadCertificate(bytes);
     }
 
-    private async void LoadProto_Click(object? sender, RoutedEventArgs e)
+    private async Task OpenProtoInWorkspaceAsync(Workspace workspace)
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Open a Protocol Buffers file",
-            AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("Protocol Buffers") { Patterns = ["*.proto"] }]
-        });
-        if (files.Count == 0) return;
-
-        await LoadProtoAsync(files[0].Name, files[0].Path.LocalPath);
-    }
-
-    private async Task LoadProtoAsync(string name, string sourcePath)
-    {
-        ProtoDocument document;
+        if (!CanManageWorkspaces) return;
+        _loadingProto = true;
+        CallButton.IsEnabled = ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = false;
         try
         {
-            var content = await File.ReadAllTextAsync(sourcePath);
-            var workspace = _documents.Select(ToSavedProto).ToArray();
-            document = await Task.Run(() => ParseProto(name, sourcePath, content, workspace));
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = $"Open Protocol Buffers files in “{workspace.Name}”",
+                AllowMultiple = true,
+                FileTypeFilter = [new FilePickerFileType("Protocol Buffers") { Patterns = ["*.proto"] }]
+            });
+            try
+            {
+                if (!_isClosed && files.Count > 0) await LoadProtoFilesAsync(workspace, files);
+            }
+            finally
+            {
+                foreach (var file in files) file.Dispose();
+            }
         }
         catch (Exception ex)
         {
-            ProtoErrorTitle.Text = $"Could not load {name}";
+            if (!_isClosed) SetStatus($"Could not open a .proto file in “{workspace.Name}”: {ex.Message}", "ErrorBrush");
+        }
+        finally
+        {
+            _loadingProto = false;
+            if (!_isClosed) CallButton.IsEnabled = ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = true;
+        }
+    }
+
+    private async Task LoadProtoFilesAsync(Workspace workspace, IReadOnlyList<IStorageFile> files)
+    {
+        var documents = workspace.Documents;
+        var incoming = new List<SavedProto>(files.Count);
+        var paths = new HashSet<string>(StringComparer.FromComparison(SourcePathComparison));
+        var parsed = new List<ProtoDocument>(files.Count);
+        var name = files[0].Name;
+        var destination = ReferenceEquals(workspace, _activeWorkspace) ? "" : $" in “{workspace.Name}”";
+        try
+        {
+            foreach (var file in files)
+            {
+                name = file.Name;
+                var path = file.Path.LocalPath;
+                if (paths.Add(path))
+                    incoming.Add(new SavedProto { Name = name, SourcePath = path, Content = await File.ReadAllTextAsync(path) });
+            }
+
+            var snapshots = documents.Where(document => document.SourcePath is null || !paths.Contains(document.SourcePath))
+                .Select(ToSavedProto).Concat(incoming).ToArray();
+            await Task.Run(() =>
+            {
+                foreach (var proto in incoming)
+                {
+                    name = proto.Name;
+                    parsed.Add(ParseProto(proto.Name, proto.SourcePath, proto.Content, snapshots));
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            if (_isClosed) return;
+            ProtoErrorTitle.Text = $"Could not load {name}{destination}";
             ProtoErrorDetails.Text = ex.Message;
             _errorSource = (ex as SchemaException)?.SourceLocation;
             ShowProtoErrorButton.IsVisible = _errorSource is not null;
@@ -431,17 +435,41 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_isClosed) return;
         ClearProtoError();
-        var existing = _documents.FindIndex(x => string.Equals(x.SourcePath, sourcePath, SourcePathComparison));
-        if (existing >= 0) _documents[existing] = document;
-        else _documents.Add(document);
-        RenderProtoTree();
+        workspace.UnreadableProtos.RemoveAll(saved => saved.SourcePath is { } path && paths.Contains(path));
+        ApplyProtoDocuments(workspace, parsed);
+        var loaded = parsed.Count == 1 ? parsed[0].Name : $"{parsed.Count} .proto files";
         try
         {
             await SaveStateAsync();
-            SetStatus($"Loaded {document.Name} · methods: {document.Methods.Count}", "SuccessBrush");
+            SetStatus($"Loaded {loaded}{destination} · methods: {parsed.Sum(document => document.Methods.Count)}", "SuccessBrush");
         }
-        catch (Exception ex) { SetStatus($"Loaded {name}, but could not save workspace: {ex.Message}", "WarningBrush"); }
+        catch (Exception ex) { SetStatus($"Loaded {loaded}{destination}, but could not save workspace: {ex.Message}", "WarningBrush"); }
+    }
+
+    private void ApplyProtoDocuments(Workspace workspace, IReadOnlyList<ProtoDocument> parsed)
+    {
+        var documents = workspace.Documents;
+        ProtoDocument? reloadedSelection = null;
+        foreach (var document in parsed)
+        {
+            var existing = documents.FindIndex(item => string.Equals(item.SourcePath, document.SourcePath, SourcePathComparison));
+            if (existing < 0) documents.Add(document);
+            else
+            {
+                if (ReferenceEquals(_selectedDocument, documents[existing])) reloadedSelection = document;
+                documents[existing] = document;
+            }
+        }
+        if (reloadedSelection is not null && SaveCurrentRequestDraft() is { } selected)
+        {
+            var method = FindMethod(reloadedSelection, selected);
+            if (method is null) ClearMethodSelection();
+            else SelectMethod(new BoundMethod(reloadedSelection, method), _requestDrafts[selected]);
+        }
+        if (!ReferenceEquals(workspace, _activeWorkspace)) workspace.State.Protos = GetSavedProtos(workspace);
+        RenderProtoTree();
     }
 
     private void ClearProtoError()
@@ -471,63 +499,138 @@ public partial class MainWindow : Window
     private void RenderProtoTree()
     {
         UpdateFileLabel();
+        var expansion = new Dictionary<ProtoDocument, TreeViewItem>(ReferenceEqualityComparer.Instance);
+        foreach (var root in ServiceTree.Items.OfType<TreeViewItem>())
+        foreach (var file in root.Items.OfType<TreeViewItem>())
+            if (file.Tag is ProtoDocument document) expansion[document] = file;
         ServiceTree.Items.Clear();
-        foreach (var document in _documents)
+        foreach (var workspace in _workspaces)
         {
-            var fileHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4 };
-            fileHeader.Children.Add(new TextBlock { Text = "▣", [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("InfoBrush"), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-            fileHeader.Children.Add(new TextBlock { Text = document.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Width = 116 });
-            var fileActions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 1 };
-            fileActions.Children.Add(CreateProtoFileAction(
-                document, PreviewFileIcon, "previewFile", "View .proto source", $"View source of {document.Name}", PreviewProto_Click));
-            fileActions.Children.Add(CreateProtoFileAction(
-                document, TrashIcon, "removeFile", "Remove .proto file", $"Remove {document.Name}", RemoveProto_Click));
-            fileHeader.Children.Add(fileActions);
-
-            var fileSelected = ReferenceEquals(_selectedDocument, document);
-            var fileNode = new TreeViewItem { Classes = { "protoBranch" }, Header = fileHeader, IsExpanded = fileSelected, Tag = document };
-            foreach (var group in document.Methods.GroupBy(x => x.Service))
-            {
-                var serviceHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-                serviceHeader.Children.Add(new TextBlock { Text = "▣", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("ServiceBrush"),
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-                serviceHeader.Children.Add(new TextBlock { Text = group.Key, FontSize = 12, FontWeight = FontWeight.SemiBold,
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-                var serviceNode = new TreeViewItem { Classes = { "protoBranch" }, Header = serviceHeader,
-                    IsExpanded = fileSelected && _selectedMethod?.Service == group.Key };
-                foreach (var method in group)
-                {
-                    var methodHeader = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-                    methodHeader.Children.Add(new TextBlock { Text = "↳", FontSize = 14, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SuccessBrush"),
-                        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-                    methodHeader.Children.Add(new TextBlock { Text = method.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
-                        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-                    var methodButton = new Button { Content = methodHeader, Tag = new BoundMethod(document, method),
-                        HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-                        Padding = new Avalonia.Thickness(6, 5), [!Button.BackgroundProperty] = new DynamicResourceExtension("PanelBrush"), BorderThickness = new Avalonia.Thickness(0),
-                        FontSize = 12, FontWeight = FontWeight.SemiBold };
-                    methodButton.Click += Method_Click;
-                    serviceNode.Items.Add(new TreeViewItem { Header = methodButton, IsExpanded = false });
-                }
-                fileNode.Items.Add(serviceNode);
-            }
-            if (document.Methods.Count == 0)
-                fileNode.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No services found", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush") }, IsExpanded = false });
-
-            ServiceTree.Items.Add(fileNode);
+            var root = CreateWorkspaceNode(workspace);
+            if (ServiceTree.ItemCount > 0) root.Margin = new Thickness(0, 6, 0, 0);
+            foreach (var document in workspace.Documents)
+                root.Items.Add(CreateProtoNode(workspace, document, expansion.GetValueOrDefault(document)));
+            if (workspace.Documents.Count == 0)
+                root.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No .proto files", FontSize = 11,
+                    [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush") } });
+            ServiceTree.Items.Add(root);
         }
-        if (_documents.Count == 0)
-            ServiceTree.Items.Add(new TextBlock { Text = "Load a .proto file to get started", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush"), Margin = new Avalonia.Thickness(5, 8) });
+        UpdateActiveWorkspaceHighlight();
+        UpdateSelectedMethodHighlight();
     }
 
-    private static void ProtoTree_Tapped(object? sender, TappedEventArgs e)
+    private void UpdateSelectedMethodHighlight()
+    {
+        foreach (var workspace in ServiceTree.Items.OfType<TreeViewItem>())
+        foreach (var file in workspace.Items.OfType<TreeViewItem>())
+        {
+            var fileSelected = _selectedDocument is not null && ReferenceEquals(file.Tag, _selectedDocument);
+            file.Classes.Set("activeRpcFile", fileSelected);
+            foreach (var service in file.Items.OfType<TreeViewItem>())
+            {
+                var serviceSelected = fileSelected && _selectedMethod is not null && Equals(service.Tag, _selectedMethod.Service);
+                service.Classes.Set("activeRpcService", serviceSelected);
+                foreach (var method in service.Items.OfType<TreeViewItem>())
+                {
+                    if (method.Header is Button { Tag: BoundMethod bound } button)
+                        button.Classes.Set("activeRpc", serviceSelected && ReferenceEquals(bound.Method, _selectedMethod));
+                }
+            }
+        }
+    }
+
+    private TreeViewItem CreateProtoNode(Workspace workspace, ProtoDocument document, TreeViewItem? previous)
+    {
+        var fileHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 4 };
+        fileHeader.Children.Add(new TextBlock { Text = document.Reflection is null ? "▣" : "↯",
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension(document.Reflection is null ? "InfoBrush" : "TealAccentBrush"),
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+        var title = new TextBlock { Classes = { "protoTitle" }, Text = document.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(title, 1);
+        fileHeader.Children.Add(title);
+        var fileActions = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto"),
+            ColumnSpacing = 1,
+            Margin = new Thickness(0, 0, SidebarActionRightInset, 0)
+        };
+        Grid.SetColumn(fileActions, 2);
+        fileActions.Children.Add(CreateTreeAction(document, PreviewFileIcon, "previewFile",
+            document.Reflection is null ? "View .proto source" : "View reconstructed .proto",
+            $"View source of {document.Name}", PreviewProto_Click));
+        var remove = CreateTreeAction(document, TrashIcon, "removeFile", "Remove .proto file", $"Remove {document.Name}", RemoveProto_Click);
+        Grid.SetColumn(remove, 1);
+        fileActions.Children.Add(remove);
+        fileHeader.Children.Add(fileActions);
+
+        var fileSelected = ReferenceEquals(_selectedDocument, document);
+        var fileNode = new TreeViewItem { Classes = { "protoBranch" }, Header = fileHeader, IsExpanded = previous?.IsExpanded ?? fileSelected, Tag = document };
+        ToolTip.SetTip(fileHeader, document.Reflection is { } reflected
+            ? $"{reflected.RootName}\nLoaded from {reflected.Address} via gRPC reflection" : document.Name);
+        foreach (var group in document.Methods.GroupBy(x => x.Service))
+        {
+            var serviceHeader = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+                ColumnSpacing = 8,
+                Margin = new Thickness(0, 0, SidebarActionRightInset, 0)
+            };
+            serviceHeader.Children.Add(new TextBlock { Text = "▣", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("ServiceBrush"),
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+            var serviceTitle = new TextBlock { Classes = { "serviceTitle" }, Text = group.Key, FontSize = 12, FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetColumn(serviceTitle, 1);
+            serviceHeader.Children.Add(serviceTitle);
+            ToolTip.SetTip(serviceHeader, group.Key);
+            var serviceNode = new TreeViewItem { Classes = { "protoBranch" }, Header = serviceHeader,
+                Tag = group.Key, IsExpanded = previous?.Items.OfType<TreeViewItem>()
+                    .FirstOrDefault(node => Equals(node.Tag, group.Key))?.IsExpanded
+                    ?? (fileSelected && _selectedMethod?.Service == group.Key) };
+            foreach (var method in group)
+            {
+                var methodHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("2,Auto,*"), ColumnSpacing = 4 };
+                methodHeader.Children.Add(CreateSelectionIndicator("rpcIndicator"));
+                var arrow = new TextBlock { Text = "↳", FontSize = 14, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SuccessBrush"),
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+                Grid.SetColumn(arrow, 1);
+                methodHeader.Children.Add(arrow);
+                var methodTitle = new TextBlock { Classes = { "rpcTitle" }, Text = method.Name, FontSize = 12, FontWeight = FontWeight.SemiBold,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, MaxWidth = 108,
+                    TextTrimming = TextTrimming.CharacterEllipsis };
+                Grid.SetColumn(methodTitle, 2);
+                methodHeader.Children.Add(methodTitle);
+                ToolTip.SetTip(methodHeader, method.Name);
+                var methodButton = new Button { Content = methodHeader, Tag = new BoundMethod(document, method),
+                    HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                    Padding = new Avalonia.Thickness(6, 5), [!Button.BackgroundProperty] = new DynamicResourceExtension("PanelBrush"), BorderThickness = new Avalonia.Thickness(0),
+                    FontSize = 12, FontWeight = FontWeight.SemiBold };
+                methodButton.Click += (sender, args) =>
+                {
+                    if (ActivateWorkspace(workspace)) Method_Click(sender, args);
+                };
+                serviceNode.Items.Add(new TreeViewItem { Header = methodButton, IsExpanded = false });
+            }
+            fileNode.Items.Add(serviceNode);
+        }
+        if (document.Methods.Count == 0)
+            fileNode.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No services found", FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("HintBrush") }, IsExpanded = false });
+
+        return fileNode;
+    }
+
+    private void ProtoTree_Tapped(object? sender, TappedEventArgs e)
     {
         for (var visual = e.Source as Visual; visual is not null && visual != sender; visual = visual.GetVisualParent())
         {
             if (visual is Button) return;
             if (visual is not TreeViewItem node) continue;
-            if (node.Classes.Contains("protoBranch") && node.ItemCount > 0)
+            if (node.Tag is Workspace workspace)
+            {
+                ToggleWorkspaceNode(node, workspace);
+                e.Handled = true;
+            }
+            else if (node.Classes.Contains("protoBranch") && node.ItemCount > 0)
             {
                 node.IsExpanded = !node.IsExpanded;
                 e.Handled = true;
@@ -536,13 +639,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private static Button CreateProtoFileAction(
-        ProtoDocument document, Geometry icon, string actionClass, string tooltip, string accessibleName, EventHandler<RoutedEventArgs> onClick)
+    private static Button CreateTreeAction(
+        object item, Geometry icon, string actionClass, string tooltip, string accessibleName, EventHandler<RoutedEventArgs> onClick)
     {
         var button = new Button
         {
             Classes = { "fileAction", actionClass },
-            Tag = document,
+            Tag = item,
             Content = new IconPath
             {
                 Classes = { "fileActionIcon" },
@@ -595,13 +698,28 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { Tag: ProtoDocument document } button) return;
         e.Handled = true;
-        OpenProtoPreview(button, document.Name, document.Content);
+        if (document.Reflection is not { } reflection)
+        {
+            OpenProtoPreview(button, document.Name, document.Content);
+            return;
+        }
+        try
+        {
+            var descriptor = GrpcReflectionTransport.DecodeDescriptor(reflection.Descriptors[reflection.RootName]);
+            OpenProtoPreview(button, reflection.RootName, ReflectedProtoSource.Render(descriptor), reflection: reflection);
+        }
+        catch (Exception ex) { SetStatus($"Could not reconstruct {document.Name}: {ex.Message}", "ErrorBrush"); }
     }
 
-    private void OpenProtoPreview(Button opener, string name, string content, int errorLine = 0, int errorColumn = 0)
+    private void OpenProtoPreview(Button opener, string name, string content, int errorLine = 0, int errorColumn = 0,
+        ReflectionSchema? reflection = null)
     {
         _previewOpener = opener;
+        _protoPreviewReflection = reflection;
+        ProtoPreviewSave.IsVisible = reflection is not null;
+        ProtoExportStatus.Text = "";
         ResetProtoSearch(content);
+        ResetPreviewCopyFeedback(ProtoPreviewCopy);
         ProtoPreviewTitle.Text = errorLine > 0 ? $"{name} · line {errorLine}" : name;
         if (errorLine > 0 && errorColumn > 0) ProtoPreviewTitle.Text += $", column {errorColumn}";
         ProtoSource.Inlines = ProtoSyntax.Highlight(content);
@@ -648,6 +766,8 @@ public partial class MainWindow : Window
     private void CloseProtoPreview()
     {
         ProtoPreview.IsVisible = false;
+        _protoPreviewReflection = null;
+        ResetPreviewCopyFeedback(ProtoPreviewCopy);
         ResetProtoSearch(null);
         ProtoSource.ClearSelection();
         ProtoSource.Inlines?.Clear();
@@ -658,34 +778,60 @@ public partial class MainWindow : Window
 
     private void CloseProtoPreview_Click(object? sender, RoutedEventArgs e) => CloseProtoPreview();
 
+    private async void CopyProtoPreview_Click(object? sender, RoutedEventArgs e) =>
+        await CopyPreviewAsync(ProtoPreviewCopy, _protoSearchSource);
+
     private async void RemoveProto_Click(object? sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (sender is not Button { Tag: ProtoDocument document }) return;
+        var workspace = _workspaces.Find(item => item.Documents.Exists(candidate => ReferenceEquals(candidate, document)));
+        if (workspace is null || !ActivateWorkspace(workspace)) return;
         _documents.Remove(document);
         foreach (var key in _requestDrafts.Keys.Where(key => key.MatchesFile(document)).ToArray())
             _requestDrafts.Remove(key);
         if (ReferenceEquals(_selectedDocument, document) ||
             (document.SourcePath is not null && string.Equals(document.SourcePath, _selectedDocument?.SourcePath, SourcePathComparison)))
-        {
-            _selectedDocument = null;
-            _selectedMethod = null;
-            JsonFieldOverlay.SetAnnotations(StreamRequestEditor, null);
-            JsonFieldOverlay.SetAnnotations(StreamResponseEditor, null);
-            MethodTitle.Text = "Select a method";
-            MethodSubtitle.Text = "Load a .proto file to browse its services and methods";
-            RequestEditor.Text = "";
-            ResponseEditor.Text = "";
-            ResponseHint.Text = "· response will appear here";
-        }
+            ClearMethodSelection();
         RenderProtoTree();
         await SaveStateAsync();
         SetStatus($"Removed {document.Name}", "SecondaryTextBrush");
     }
 
+    private void ClearMethodSelection()
+    {
+        _selectedDocument = null;
+        _selectedMethod = null;
+        UpdateSelectedMethodHighlight();
+        MethodTitle.Text = "Select a method";
+        MethodSubtitle.Text = "Load a .proto file to browse its services and methods";
+        UnaryBody.IsVisible = true;
+        StreamingBody.IsVisible = false;
+        InteractiveStreamCheckBox.IsVisible = false;
+        SendStreamMessageButton.IsVisible = false;
+        RequestEditor.Text = StreamRequestEditor.Text = "";
+        RequestHint.Text = "· edit values before sending";
+        _streamRequests.Clear();
+        _selectedStreamRequest = 0;
+        RenderStreamRequestTabs();
+        ClearMethodResponse();
+        UpdateFileLabel();
+        UpdateCallButtonContent(isStreaming: false);
+    }
+
+    private void ClearMethodResponse()
+    {
+        ResponseEditor.Text = StreamResponseEditor.Text = "";
+        ResponseHint.Text = "· response will appear here";
+        StreamResponseHint.Text = "Responses will appear here";
+        _streamResponses.Clear();
+        _selectedStreamResponse = 0;
+        RenderStreamResponseTabs();
+    }
+
     private void Method_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: BoundMethod bound }) return;
+        if (_callCancellation is not null || sender is not Button { Tag: BoundMethod bound }) return;
         SaveCurrentRequestDraft();
         var key = MethodKey.Create(bound.Document.SourcePath, bound.Document.Name, bound.Document.Package,
             bound.Method.Service, bound.Method.Name);
@@ -697,12 +843,16 @@ public partial class MainWindow : Window
     {
         _selectedDocument = bound.Document;
         _selectedMethod = bound.Method;
+        UpdateSelectedMethodHighlight();
         UpdateFileLabel();
         MethodTitle.Text = bound.Method.Name;
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
         var mockRequest = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
         var isStreaming = bound.Method.ClientStreaming || bound.Method.ServerStreaming;
-        RequestEditor.Text = isStreaming ? mockRequest : draft?.Text ?? mockRequest;
+        var draftText = draft?.Text;
+        if (!bound.Method.ClientStreaming && draft?.StreamMessages is { Count: > 0 } previousMessages)
+            draftText = previousMessages[Math.Clamp(draft.StreamTab, 0, previousMessages.Count - 1)];
+        RequestEditor.Text = isStreaming ? mockRequest : draftText ?? mockRequest;
         RequestHint.Text = bound.Document.Messages.TryGetValue(bound.Method.Input, out var inputMessage)
             ? string.Join(" · ", new[]
             {
@@ -710,8 +860,7 @@ public partial class MainWindow : Window
                 inputMessage.Fields.Any(x => x.Optional) ? "remove an optional field to leave it unset" : null
             }.Where(x => x is not null)) is { Length: > 0 } hint ? $"· {hint}" : "· edit values before sending"
             : "· edit values before sending";
-        ResponseEditor.Text = "";
-        ResponseHint.Text = "· response will appear here";
+        ClearMethodResponse();
         UnaryBody.IsVisible = !isStreaming;
         StreamingBody.IsVisible = isStreaming;
         var isDuplex = bound.Method.ClientStreaming && bound.Method.ServerStreaming;
@@ -724,18 +873,14 @@ public partial class MainWindow : Window
         if (bound.Method.ClientStreaming)
         {
             if (draft?.StreamMessages is { Count: > 0 } messages) _streamRequests.AddRange(messages);
-            else _streamRequests.Add(mockRequest);
+            else _streamRequests.Add(draftText ?? mockRequest);
         }
         _selectedStreamRequest = Math.Clamp(draft?.StreamTab ?? 0, 0, Math.Max(0, _streamRequests.Count - 1));
         StreamRequestEditor.Text = bound.Method.ClientStreaming
             ? _streamRequests[_selectedStreamRequest]
-            : isStreaming ? draft?.Text ?? mockRequest : mockRequest;
-        _streamResponses.Clear();
-        _selectedStreamResponse = 0;
-        StreamResponseEditor.Text = "";
+            : isStreaming ? draftText ?? mockRequest : mockRequest;
         UpdateJsonAnnotations(RequestEditor, response: false);
         UpdateJsonAnnotations(StreamRequestEditor, response: false);
-        StreamResponseCount.Text = "0 messages";
         StreamRequestHint.Text = bound.Method.ClientStreaming
             ? "Each tab is one message sent to the server"
             : "One request starts the response stream";
@@ -747,22 +892,29 @@ public partial class MainWindow : Window
             : bound.Method.ClientStreaming ? "All message tabs are sent as one client stream." : "One request starts a stream of responses.");
         AddStreamMessageButton.IsVisible = bound.Method.ClientStreaming;
         RenderStreamRequestTabs();
-        RenderStreamResponseTabs();
         SetStatus(draft is null ? $"Request model generated · {bound.Method.Input}" : "Request draft restored", "SuccessBrush");
     }
 
-    private void RestoreRequestDrafts(AppState state)
+    private void RestoreRequestDrafts(WorkspaceState state)
     {
         if (state.RequestDraft is { } previous) _requestDrafts[previous.Key] = previous;
         foreach (var draft in state.RequestDrafts ?? []) _requestDrafts[draft.Key] = draft;
+        RestoreSelectedMethod(state.SelectedMethod ?? state.RequestDraft?.Key);
+    }
 
-        var selected = state.SelectedMethod ?? state.RequestDraft?.Key;
+    private void RestoreSelectedMethod(MethodKey? selected)
+    {
         if (selected is null) return;
         var document = _documents.FirstOrDefault(selected.MatchesDocument);
-        var method = document?.Methods.FirstOrDefault(item => item.Service == selected.Service && item.Name == selected.Method);
+        var method = document is null ? null : FindMethod(document, selected);
         if (document is not null && method is not null)
             SelectMethod(new BoundMethod(document, method), _requestDrafts.GetValueOrDefault(selected));
     }
+
+    private static ServiceMethod? FindMethod(ProtoDocument document, MethodKey key) =>
+        document.Package == key.Package
+            ? document.Methods.FirstOrDefault(item => item.Service == key.Service && item.Name == key.Method)
+            : null;
 
     private MethodKey? SaveCurrentRequestDraft()
     {
@@ -796,6 +948,75 @@ public partial class MainWindow : Window
             SetStatus($"Invalid JSON on line {ex.LineNumber + 1}: {ex.Message}", "ErrorBrush");
         }
         editor.Focus();
+    }
+
+    private void OpenResponseJsonPreview(TextBox editor, JsonFieldOverlay.Annotation annotation)
+    {
+        if (editor.Text is not { } source || annotation.Offset < 0 || annotation.Length <= 0 ||
+            annotation.Offset > source.Length - annotation.Length) return;
+        try
+        {
+            var value = JsonSerializer.Deserialize<string>(source.AsSpan(annotation.Offset, annotation.Length));
+            if (value is null) return;
+            ResponseJsonPreviewEditor.Text = FormatJson(value);
+            ResponseJsonPreviewEditor.CaretIndex = 0;
+            ResetResponseJsonSearch();
+            ResetPreviewCopyFeedback(ResponseJsonPreviewCopy);
+            _responseJsonPreviewOpener = editor;
+            ResponseJsonPreview.IsVisible = true;
+            ResponseJsonPreviewClose.Focus();
+        }
+        catch (JsonException)
+        {
+            SetStatus("This response value is no longer valid JSON.", "WarningBrush");
+        }
+    }
+
+    private async void CopyResponseJsonPreview_Click(object? sender, RoutedEventArgs e) =>
+        await CopyPreviewAsync(ResponseJsonPreviewCopy, ResponseJsonPreviewEditor.Text);
+
+    private async Task CopyPreviewAsync(Button button, string? contents)
+    {
+        if (!button.IsEffectivelyVisible || contents is null) return;
+        if (_previewCopyOperations.Remove(button, out var previous)) previous.Cancel();
+        using var operation = new CancellationTokenSource();
+        _previewCopyOperations.Add(button, operation);
+        try
+        {
+            if (Clipboard is not { } clipboard) throw new InvalidOperationException("The clipboard is unavailable.");
+            await clipboard.SetTextAsync(contents);
+            if (operation.IsCancellationRequested) return;
+            button.Classes.Set("copied", true);
+            await Task.Delay(TimeSpan.FromSeconds(2), operation.Token);
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!operation.IsCancellationRequested) SetStatus($"Could not copy text: {ex.Message}", "ErrorBrush");
+        }
+        finally
+        {
+            if (_previewCopyOperations.GetValueOrDefault(button) == operation)
+                ResetPreviewCopyFeedback(button);
+        }
+    }
+
+    private void ResetPreviewCopyFeedback(Button button)
+    {
+        if (_previewCopyOperations.Remove(button, out var operation)) operation.Cancel();
+        button.Classes.Remove("copied");
+    }
+
+    private void CloseResponseJsonPreview_Click(object? sender, RoutedEventArgs e) => CloseResponseJsonPreview();
+
+    private void CloseResponseJsonPreview()
+    {
+        ResponseJsonPreview.IsVisible = false;
+        ResetResponseJsonSearch();
+        ResetPreviewCopyFeedback(ResponseJsonPreviewCopy);
+        ResponseJsonPreviewEditor.Text = "";
+        _responseJsonPreviewOpener?.Focus();
+        _responseJsonPreviewOpener = null;
     }
 
     // Keep token spelling intact, including escaped strings, duplicate keys and numeric precision.
@@ -876,24 +1097,36 @@ public partial class MainWindow : Window
 
     private async void SendStreamMessage_Click(object? sender, RoutedEventArgs e)
     {
-        if (_activeDuplexSession is null || _selectedDocument is null || _selectedMethod is null) return;
+        if (_activeDuplexSession is not { } session || !SendStreamMessageButton.IsEnabled ||
+            _selectedDocument is null || _selectedMethod is null) return;
         if (!_selectedDocument.Messages.TryGetValue(_selectedMethod.Input, out var input)) return;
+        var index = _selectedStreamRequest + 1;
+        SendStreamMessageButton.IsEnabled = false;
+        CallButton.IsEnabled = false;
         try
         {
             var payload = EncodeStreamRequest(StreamRequestEditor.Text, input, _selectedDocument.Messages, _selectedDocument.Enums);
-            SendStreamMessageButton.IsEnabled = false;
-            await _activeDuplexSession.SendAsync(payload);
-            SetStatus($"Sent stream message {_selectedStreamRequest + 1}", "InfoBrush");
+            await session.SendAsync(payload);
+            if (ReferenceEquals(_activeDuplexSession, session) && _callCancellation?.IsCancellationRequested == false)
+                SetStatus($"Sent stream message {index}", "InfoBrush");
         }
         catch (Exception ex)
         {
+            if (!ReferenceEquals(_activeDuplexSession, session) || _callCancellation?.IsCancellationRequested != false) return;
             StreamResponseEditor.Text = ex is RpcException rpc
                 ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}"
                 : ex.Message;
             StreamResponseHint.Text = "Stream send failed";
             SetStatus(StreamResponseEditor.Text, "ErrorBrush");
         }
-        finally { SendStreamMessageButton.IsEnabled = _activeDuplexSession is not null; }
+        finally
+        {
+            if (ReferenceEquals(_activeDuplexSession, session) && _callCancellation?.IsCancellationRequested == false)
+            {
+                CallButton.IsEnabled = true;
+                SendStreamMessageButton.IsEnabled = true;
+            }
+        }
     }
 
     private void AddStreamMessage_Click(object? sender, RoutedEventArgs e)
@@ -983,11 +1216,14 @@ public partial class MainWindow : Window
     }
 
     private async Task AppendStreamResponseAsync(byte[] protobufResponse, ProtoMessage output,
-        IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums)
+        IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var responseJson = JsonSerializer.Serialize(GrpcWireCodec.Decode(protobufResponse, output, messages, enums), StateJsonOptions);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _streamResponses.Add(responseJson);
             _selectedStreamResponse = _streamResponses.Count - 1;
             StreamResponseEditor.Text = responseJson;
@@ -1083,15 +1319,26 @@ public partial class MainWindow : Window
 
     private async void Call_Click(object? sender, RoutedEventArgs e)
     {
+        if (!CallButton.IsEnabled) return;
         if (_activeDuplexSession is not null)
         {
             await FinishInteractiveStreamAsync();
             return;
         }
-        if (_selectedMethod is null || _selectedDocument is null) { SetStatus("Select a method first", "WarningBrush"); return; }
-        var isStreaming = _selectedMethod.ClientStreaming || _selectedMethod.ServerStreaming;
+        if (_callCancellation is not null) return;
+        if (_selectedMethod is not { } method || _selectedDocument is not { } document)
+        {
+            SetStatus("Select a method first", "WarningBrush");
+            return;
+        }
+        var isStreaming = method.ClientStreaming || method.ServerStreaming;
+        using var cancellation = new CancellationTokenSource(CallTimeout);
+        _callCancellation = cancellation;
+        _callCancelledByUser = false;
 
         CallButton.IsEnabled = false;
+        CancelCallButton.IsVisible = CancelCallButton.IsEnabled = true;
+        ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = InteractiveStreamCheckBox.IsEnabled = false;
         var progressRing = new CircularProgressIndicator { Width = 18, Height = 18, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
         var busyContent = new StackPanel
         {
@@ -1115,7 +1362,7 @@ public partial class MainWindow : Window
             ResponseEditor.Text = "";
             ResponseHint.Text = "· request in progress";
         }
-        SetStatus($"Calling {_selectedMethod.Service}/{_selectedMethod.Name}…", "WarningBrush");
+        SetStatus($"Calling {method.Service}/{method.Name}…", "WarningBrush");
         var startedAt = Stopwatch.GetTimestamp();
         NormalizeAddressInput();
         var address = GetServerAddress();
@@ -1124,44 +1371,65 @@ public partial class MainWindow : Window
         {
             if (string.IsNullOrWhiteSpace(AddressBox.Text))
                 throw new InvalidDataException("Enter a server address, for example localhost:50051.");
-            if (isStreaming) await CallStreamingAsync(startedAt, address, certificate);
+            if (isStreaming) await CallStreamingAsync(document, method, startedAt, address, certificate, cancellation.Token);
             else
             {
                 using var json = JsonDocument.Parse(RequestEditor.Text ?? "{}");
-                var messages = _selectedDocument.Messages;
-                if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
-                if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
-                var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, _selectedDocument.Enums);
+                var messages = document.Messages;
+                if (!messages.TryGetValue(method.Input, out var input)) throw new InvalidDataException($"Request model {method.Input} was not found.");
+                if (!messages.TryGetValue(method.Output, out var output)) throw new InvalidDataException($"Response model {method.Output} was not found.");
+                var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, document.Enums);
                 var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
                     .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-                var result = await GrpcTransport.CallAsync(address, _selectedDocument.Package, _selectedMethod, payload, output, messages, _selectedDocument.Enums, metadata, certificate);
+                var result = await GrpcTransport.CallAsync(address, document.Package, method, payload, output, messages, document.Enums, metadata, certificate, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
                 ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
                 ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
-                SetStatus($"Response received · {_selectedMethod.Service}/{_selectedMethod.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
+                SetStatus($"Response received · {method.Service}/{method.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
             }
         }
         catch (Exception ex)
         {
-            var message = FormatCallError(ex, address);
+            if (_isClosed) return;
+            var message = cancellation.IsCancellationRequested
+                ? _callCancelledByUser ? "Call cancelled." : $"Call timed out after {CallTimeout.TotalSeconds:0} seconds."
+                : FormatCallError(ex, address);
             if (isStreaming)
             {
                 StreamResponseEditor.Text = message;
-                StreamResponseHint.Text = "Call failed";
+                StreamResponseHint.Text = cancellation.IsCancellationRequested ? message : "Call failed";
             }
             else
             {
                 ResponseEditor.Text = message;
-                ResponseHint.Text = "· call failed";
+                ResponseHint.Text = cancellation.IsCancellationRequested ? $"· {message}" : "· call failed";
             }
-            SetStatus(ex is HttpRequestException ? $"Connection failed: {message}" : message, "ErrorBrush");
+            SetStatus(!cancellation.IsCancellationRequested && ex is HttpRequestException ? $"Connection failed: {message}" : message,
+                _callCancelledByUser ? "WarningBrush" : "ErrorBrush");
         }
         finally
         {
             progressRing.Stop();
-            UpdateCallButtonContent(isStreaming);
-            CallButton.IsEnabled = true;
-            if (_activeDuplexSession is not null) SendStreamMessageButton.IsEnabled = true;
+            _activeDuplexSession?.Dispose();
+            _activeDuplexSession = null;
+            _callCancellation = null;
+            if (!_isClosed)
+            {
+                CancelCallButton.IsVisible = false;
+                ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = InteractiveStreamCheckBox.IsEnabled = true;
+                SendStreamMessageButton.IsEnabled = false;
+                UpdateCallButtonContent(isStreaming);
+                CallButton.IsEnabled = true;
+            }
         }
+    }
+
+    private void CancelCall_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_callCancellation is not { IsCancellationRequested: false } cancellation) return;
+        _callCancelledByUser = true;
+        CancelCallButton.IsEnabled = CallButton.IsEnabled = SendStreamMessageButton.IsEnabled = false;
+        cancellation.Cancel();
     }
 
     private async Task FinishInteractiveStreamAsync()
@@ -1173,73 +1441,61 @@ public partial class MainWindow : Window
         CallButton.Content = "Finishing...";
         try
         {
-            await session.CompleteAsync();
-            StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
-            SetStatus($"Streaming completed · {_selectedMethod?.Service}/{_selectedMethod?.Name} · {FormatCallDuration(_duplexStartedAt)}", "SuccessBrush");
+            await session.CompleteRequestAsync();
         }
         catch (Exception ex)
         {
-            var message = ex is RpcException rpc ? $"gRPC status {(int)rpc.StatusCode} ({rpc.StatusCode}): {rpc.Status.Detail}" : ex.Message;
-            StreamResponseEditor.Text = message;
-            StreamResponseHint.Text = "Stream failed";
-            SetStatus(message, "ErrorBrush");
-        }
-        finally
-        {
-            session.Dispose();
-            _activeDuplexSession = null;
-            ServiceTree.IsEnabled = true;
-            InteractiveStreamCheckBox.IsEnabled = true;
-            SendStreamMessageButton.IsEnabled = false;
+            if (!ReferenceEquals(_activeDuplexSession, session) || _callCancellation?.IsCancellationRequested != false) return;
+            SetStatus($"Could not finish the stream: {ex.Message}", "ErrorBrush");
             UpdateCallButtonContent(isStreaming: true);
-            CallButton.IsEnabled = true;
+            CallButton.IsEnabled = SendStreamMessageButton.IsEnabled = true;
         }
     }
 
-    private async Task CallStreamingAsync(long startedAt, string address, string? certificate)
+    private async Task CallStreamingAsync(ProtoDocument document, ServiceMethod method, long startedAt, string address,
+        string? certificate, CancellationToken cancellationToken)
     {
-        if (_selectedDocument is null || _selectedMethod is null) return;
-        var messages = _selectedDocument.Messages;
-        if (!messages.TryGetValue(_selectedMethod.Input, out var input)) throw new InvalidDataException($"Request model {_selectedMethod.Input} was not found.");
-        if (!messages.TryGetValue(_selectedMethod.Output, out var output)) throw new InvalidDataException($"Response model {_selectedMethod.Output} was not found.");
+        var messages = document.Messages;
+        if (!messages.TryGetValue(method.Input, out var input)) throw new InvalidDataException($"Request model {method.Input} was not found.");
+        if (!messages.TryGetValue(method.Output, out var output)) throw new InvalidDataException($"Response model {method.Output} was not found.");
         var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key)).Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-        var package = _selectedDocument.Package;
-        var method = _selectedMethod;
-        var enums = _selectedDocument.Enums;
+        var package = document.Package;
+        var enums = document.Enums;
+        Task OnResponse(byte[] frame) => AppendStreamResponseAsync(frame, output, messages, enums, cancellationToken);
 
         if (method.ClientStreaming && method.ServerStreaming && InteractiveStreamCheckBox.IsChecked == true)
         {
             _activeDuplexSession = GrpcStreamingTransport.StartInteractiveDuplexStreaming(address, package, method, metadata, certificate,
-                frame => AppendStreamResponseAsync(frame, output, messages, enums));
-            _duplexStartedAt = startedAt;
-            ServiceTree.IsEnabled = false;
-            InteractiveStreamCheckBox.IsEnabled = false;
+                OnResponse, cancellationToken);
             SendStreamMessageButton.IsEnabled = true;
+            UpdateCallButtonContent(isStreaming: true);
+            CallButton.IsEnabled = true;
             StreamResponseHint.Text = "Stream is open · send messages or finish the stream";
             SetStatus($"Interactive stream open · {method.Service}/{method.Name}", "InfoBrush");
-            return;
+            await _activeDuplexSession.Completion;
         }
-
-        if (!method.ClientStreaming)
+        else if (!method.ClientStreaming)
         {
             var request = EncodeStreamRequest(StreamRequestEditor.Text, input, messages, enums);
             await GrpcStreamingTransport.CallServerStreamingAsync(address, package, method, request, metadata, certificate,
-                frame => AppendStreamResponseAsync(frame, output, messages, enums));
+                OnResponse, cancellationToken);
         }
         else
         {
+            SaveCurrentStreamRequest();
             var requests = _streamRequests.Select(value => EncodeStreamRequest(value, input, messages, enums)).ToArray();
             if (!method.ServerStreaming)
             {
-                var response = await GrpcStreamingTransport.CallClientStreamingAsync(address, package, method, requests, metadata, certificate);
-                await AppendStreamResponseAsync(response, output, messages, enums);
+                var response = await GrpcStreamingTransport.CallClientStreamingAsync(address, package, method, requests, metadata, certificate, cancellationToken);
+                await OnResponse(response);
             }
             else
             {
                 await GrpcStreamingTransport.CallDuplexStreamingAsync(address, package, method, requests, metadata, certificate,
-                    frame => AppendStreamResponseAsync(frame, output, messages, enums));
+                    OnResponse, cancellationToken);
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         SetStatus($"Streaming completed · {method.Service}/{method.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
         StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
     }
@@ -1312,7 +1568,7 @@ public partial class MainWindow : Window
 
     private void ScheduleStateSave()
     {
-        if (_isClosed) return;
+        if (_isClosed || _restoringWorkspace) return;
         _stateSaveCancellation?.Cancel();
         _stateSaveCancellation?.Dispose();
         _stateSaveCancellation = new CancellationTokenSource();
@@ -1342,40 +1598,56 @@ public partial class MainWindow : Window
 
     private Task SaveStateAsync(CancellationToken cancellationToken = default)
     {
+        CaptureWorkspace();
+        var state = new WorkspaceFile
+        {
+            Theme = _isLightTheme ? "Light" : "Dark",
+            SidebarWidth = WorkspacesColumn.Width.Value,
+            ActiveWorkspaceId = _activeWorkspace.Id,
+            Workspaces = _workspaces
+        };
+        return WriteStateAsync(JsonSerializer.Serialize(state, StateJsonOptions), cancellationToken);
+    }
+
+    private void CaptureWorkspace()
+    {
         CaptureEditorSplits();
         var selectedMethod = SaveCurrentRequestDraft();
-        var state = new AppState
+        _activeWorkspace.State = new WorkspaceState
         {
             Address = GetServerAddress(),
-            Theme = _isLightTheme ? "Light" : "Dark",
             StackEditors = _stackEditors,
-            EditorSplits = _editorSplits,
+            EditorSplits = new Dictionary<string, double>(_editorSplits),
             SelectedMethod = selectedMethod,
             RequestDrafts = _requestDrafts.Values.ToList(),
-            Protos = _documents.Select(ToSavedProto).ToList(),
+            Protos = GetSavedProtos(_activeWorkspace),
             Metadata = _metadata.ToList(),
             ServerCertificate = _serverCertificate
         };
-        return WriteStateAsync(JsonSerializer.Serialize(state, StateJsonOptions), cancellationToken);
     }
 
     private async Task WriteStateAsync(string json, CancellationToken cancellationToken)
     {
         await _saveLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var temporaryPath = _statePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try { await WriteJsonFileAsync(_statePath, json, cancellationToken).ConfigureAwait(false); }
+        finally { _saveLock.Release(); }
+    }
+
+    private static Task WriteJsonFileAsync(string path, string json, CancellationToken cancellationToken = default) =>
+        WriteFileAtomicallyAsync(path, temporaryPath => File.WriteAllTextAsync(temporaryPath, json, cancellationToken));
+
+    private static async Task WriteFileAtomicallyAsync(string path, Func<string, Task> write)
+    {
+        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_statePath)!);
-            await File.WriteAllTextAsync(temporaryPath, json, cancellationToken).ConfigureAwait(false);
-            File.Move(temporaryPath, _statePath, true);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await write(temporaryPath).ConfigureAwait(false);
+            File.Move(temporaryPath, path, true);
         }
         finally
         {
-            try
-            {
-                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
-            }
-            finally { _saveLock.Release(); }
+            if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
         }
     }
 
@@ -1387,11 +1659,12 @@ public partial class MainWindow : Window
 
     private sealed record ProtoDocument(string Name, string? SourcePath, string Content, string Package,
         Dictionary<string, ProtoMessage> Messages, Dictionary<string, ProtoEnum> Enums, List<ServiceMethod> Methods,
-        Dictionary<string, string> Imports);
+        Dictionary<string, string> Imports, ReflectionSchema? Reflection = null);
     private sealed record BoundMethod(ProtoDocument Document, ServiceMethod Method);
     private sealed record MethodKey(string? SourcePath, string? FileName, string Package, string Service, string Method)
     {
-        private static string? NormalizePath(string? path) => OperatingSystem.IsWindows() ? path?.ToUpperInvariant() : path;
+        private static string? NormalizePath(string? path) =>
+            OperatingSystem.IsWindows() && !IsWorkspaceSource(path) ? path?.ToUpperInvariant() : path;
 
         public static MethodKey Create(string? sourcePath, string fileName, string package, string service, string method) =>
             new(NormalizePath(sourcePath), sourcePath is null ? fileName : null, package, service, method);
@@ -1408,11 +1681,10 @@ public partial class MainWindow : Window
         [JsonIgnore]
         public MethodKey Key => MethodKey.Create(SourcePath, FileName, Package, Service, Method);
     }
-    private sealed class AppState
+    private sealed class WorkspaceState
     {
-        public AppState() { }
+        public WorkspaceState() { }
         public string Address { get; set; } = "localhost:50051";
-        public string Theme { get; set; } = "Dark";
         public bool StackEditors { get; set; }
         public Dictionary<string, double>? EditorSplits { get; set; }
         public MethodKey? SelectedMethod { get; set; }
@@ -1430,6 +1702,8 @@ public partial class MainWindow : Window
         public string? SourcePath { get; set; }
         public string Content { get; set; } = "";
         public Dictionary<string, string>? Imports { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ReflectionSchema? Reflection { get; set; }
     }
     private sealed class MetadataEntry
     {

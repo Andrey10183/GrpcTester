@@ -61,15 +61,26 @@ internal static class GrpcStreamingTransport
                 await onResponse(call.ResponseStream.Current);
         }, cancellationToken);
 
-        foreach (var request in requests)
-            await call.RequestStream.WriteAsync(request);
-        await call.RequestStream.CompleteAsync();
+        try
+        {
+            foreach (var request in requests)
+                await call.RequestStream.WriteAsync(request);
+            await call.RequestStream.CompleteAsync();
+        }
+        catch
+        {
+            call.Dispose();
+            try { await responseTask; }
+            catch { /* Preserve the original send error. */ }
+            throw;
+        }
         await responseTask;
         _ = call.GetStatus();
     }
 
     public static GrpcDuplexSession StartInteractiveDuplexStreaming(string address, string package, ServiceMethod serviceMethod,
-        IReadOnlyList<GrpcMetadata> metadata, string? trustedCertificateBase64, Func<byte[], Task> onResponse)
+        IReadOnlyList<GrpcMetadata> metadata, string? trustedCertificateBase64, Func<byte[], Task> onResponse,
+        CancellationToken cancellationToken)
     {
         var resources = CreateHandler(trustedCertificateBase64);
         var client = new HttpClient(resources.Handler);
@@ -78,7 +89,7 @@ internal static class GrpcStreamingTransport
             var channel = GrpcChannel.ForAddress(GrpcTransport.BuildBaseUri(address), new GrpcChannelOptions { HttpClient = client });
             var method = CreateMethod(serviceMethod, MethodType.DuplexStreaming, package);
             var call = channel.CreateCallInvoker().AsyncDuplexStreamingCall(method, null,
-                new CallOptions(headers: GrpcTransport.CreateGrpcMetadata(metadata)));
+                new CallOptions(headers: GrpcTransport.CreateGrpcMetadata(metadata), cancellationToken: cancellationToken));
             return new GrpcDuplexSession(resources.Certificate, resources.Handler, client, channel, call, onResponse);
         }
         catch
@@ -96,7 +107,7 @@ internal static class GrpcStreamingTransport
         return new Method<byte[], byte[]>(type, serviceName, method.Name, ByteMarshaller, ByteMarshaller);
     }
 
-    private static (HttpClientHandler Handler, X509Certificate2? Certificate) CreateHandler(string? trustedCertificateBase64)
+    internal static (HttpClientHandler Handler, X509Certificate2? Certificate) CreateHandler(string? trustedCertificateBase64)
     {
         var handler = new HttpClientHandler();
         X509Certificate2? certificate = null;
@@ -117,8 +128,7 @@ internal sealed class GrpcDuplexSession : IDisposable
     private readonly HttpClient _client;
     private readonly GrpcChannel _channel;
     private readonly AsyncDuplexStreamingCall<byte[], byte[]> _call;
-    private readonly Task _responseTask;
-    private int _completed;
+    public Task Completion { get; }
 
     public GrpcDuplexSession(X509Certificate2? certificate, HttpClientHandler handler, HttpClient client,
         GrpcChannel channel, AsyncDuplexStreamingCall<byte[], byte[]> call, Func<byte[], Task> onResponse)
@@ -128,21 +138,16 @@ internal sealed class GrpcDuplexSession : IDisposable
         _client = client;
         _channel = channel;
         _call = call;
-        _responseTask = Task.Run(async () =>
+        Completion = Task.Run(async () =>
         {
             while (await _call.ResponseStream.MoveNext()) await onResponse(_call.ResponseStream.Current);
+            _ = _call.GetStatus();
         });
     }
 
     public Task SendAsync(byte[] request) => _call.RequestStream.WriteAsync(request);
 
-    public async Task CompleteAsync()
-    {
-        if (Interlocked.Exchange(ref _completed, 1) == 0)
-            await _call.RequestStream.CompleteAsync();
-        await _responseTask;
-        _ = _call.GetStatus();
-    }
+    public Task CompleteRequestAsync() => _call.RequestStream.CompleteAsync();
 
     public void Dispose()
     {

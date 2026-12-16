@@ -25,6 +25,8 @@ service CertificateTestService {
 
 message EchoRequest { string text = 1; string correlation_id = 2; }
 message EchoResponse { string text = 1; string correlation_id = 2; int32 length = 3; }
+message SampleJsonRequest {}
+message SampleJsonResponse { string json = 1; }
 message TimeRequest { string time_zone = 1; }
 message TimeResponse { google.protobuf.Timestamp utc_time = 1; string time_zone = 2; string formatted = 3; }
 message ConvertTimeRequest {
@@ -192,6 +194,7 @@ service UtilityService {
   rpc Echo(EchoRequest) returns (EchoResponse);
   rpc GetTime(TimeRequest) returns (TimeResponse);
   rpc Sum(SumRequest) returns (SumResponse);
+  rpc GetSampleJson(SampleJsonRequest) returns (SampleJsonResponse);
 }
 
 service CatalogService {

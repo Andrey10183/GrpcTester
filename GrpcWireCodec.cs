@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -409,6 +410,10 @@ internal static class GrpcWireCodec
         };
     }
 
+    internal static void ValidateFieldValue(ProtoField field, JsonNode? value,
+        IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums) =>
+        WriteField(Stream.Null, field, JsonSerializer.SerializeToElement(value), messages, enums);
+
     private static void WriteField(Stream output, ProtoField field, JsonElement value,
         IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums)
     {
@@ -416,7 +421,7 @@ internal static class GrpcWireCodec
         if (enums.TryGetValue(type, out var enumDefinition))
         {
             WriteVarint(output, ((ulong)(uint)field.Number << 3));
-            WriteVarint(output, GetEnumNumber(value, enumDefinition));
+            WriteVarint(output, GetEnumNumber(value, field, enumDefinition));
             return;
         }
         WriteVarint(output, ((ulong)(uint)field.Number << 3) | (uint)WireType(type));
@@ -424,18 +429,26 @@ internal static class GrpcWireCodec
         {
             case "string": WriteLengthDelimited(output, Encoding.UTF8.GetBytes(value.GetString() ?? "")); break;
             case "bytes": WriteLengthDelimited(output, Convert.FromBase64String(value.GetString() ?? "")); break;
-            case "double": WriteFixed64(output, BitConverter.DoubleToInt64Bits(value.GetDouble())); break;
-            case "float": WriteFixed32(output, BitConverter.SingleToInt32Bits(value.GetSingle())); break;
+            case "double":
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var doubleValue) || !double.IsFinite(doubleValue))
+                    throw NumberOutOfRange(field);
+                WriteFixed64(output, BitConverter.DoubleToInt64Bits(doubleValue)); break;
+            case "float":
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetSingle(out var floatValue) || !float.IsFinite(floatValue))
+                    throw NumberOutOfRange(field);
+                WriteFixed32(output, BitConverter.SingleToInt32Bits(floatValue)); break;
             case "bool": WriteVarint(output, value.GetBoolean() ? 1UL : 0UL); break;
-            case "int32": case "int64": case "uint32": case "uint64": case "enum":
-                WriteVarint(output, ToVarint(value)); break;
+            case "int32": case "enum": WriteVarint(output, unchecked((ulong)ReadInteger<int>(value, field))); break;
+            case "int64": WriteVarint(output, unchecked((ulong)ReadInteger<long>(value, field))); break;
+            case "uint32": WriteVarint(output, ReadInteger<uint>(value, field)); break;
+            case "uint64": WriteVarint(output, ReadInteger<ulong>(value, field)); break;
             case "sint32": case "sint64":
-                var signed = value.GetInt64();
+                long signed = type == "sint32" ? ReadInteger<int>(value, field) : ReadInteger<long>(value, field);
                 WriteVarint(output, unchecked((ulong)((signed << 1) ^ (signed >> 63)))); break;
-            case "fixed32": WriteFixed32(output, unchecked((int)value.GetUInt32())); break;
-            case "sfixed32": WriteFixed32(output, value.GetInt32()); break;
-            case "fixed64": WriteFixed64(output, unchecked((long)value.GetUInt64())); break;
-            case "sfixed64": WriteFixed64(output, value.GetInt64()); break;
+            case "fixed32": WriteFixed32(output, unchecked((int)ReadInteger<uint>(value, field))); break;
+            case "sfixed32": WriteFixed32(output, ReadInteger<int>(value, field)); break;
+            case "fixed64": WriteFixed64(output, unchecked((long)ReadInteger<ulong>(value, field))); break;
+            case "sfixed64": WriteFixed64(output, ReadInteger<long>(value, field)); break;
             default:
                 if (!messages.TryGetValue(type, out var nested)) throw new InvalidDataException($"Unknown protobuf type: {field.Type}");
                 WriteLengthDelimited(output, Encode(value, nested, messages, enums)); break;
@@ -455,13 +468,13 @@ internal static class GrpcWireCodec
             while (packedOffset < packedData.Length)
             {
                 var packedValue = ReadScalar(packedData, ref packedOffset, scalarType, WireType(scalarType));
-                values.Add(isEnum ? EnumName(Convert.ToInt32(packedValue), enumDefinition!) : packedValue);
+                values.Add(isEnum ? EnumJsonValue(Convert.ToInt32(packedValue), enumDefinition!) : packedValue);
             }
             return values;
         }
         if (wireType != WireType(scalarType)) throw new InvalidDataException($"Protobuf wire type does not match field type '{rawType}'.");
         var value = ReadScalar(data, ref offset, scalarType, wireType, messages, enums);
-        return isEnum ? EnumName(Convert.ToInt32(value), enumDefinition!) : value;
+        return isEnum ? EnumJsonValue(Convert.ToInt32(value), enumDefinition!) : value;
     }
 
     private static object? ReadScalar(ReadOnlySpan<byte> data, ref int offset, string type, int wireType,
@@ -492,16 +505,16 @@ internal static class GrpcWireCodec
         }
     }
 
-    private static ulong GetEnumNumber(JsonElement value, ProtoEnum enumDefinition)
+    private static ulong GetEnumNumber(JsonElement value, ProtoField field, ProtoEnum enumDefinition)
     {
-        if (value.ValueKind == JsonValueKind.Number) return unchecked((ulong)value.GetInt32());
+        if (value.ValueKind == JsonValueKind.Number) return unchecked((ulong)ReadInteger<int>(value, field));
         var name = value.GetString();
         if (name is not null && enumDefinition.Numbers.TryGetValue(name, out var number)) return unchecked((ulong)number);
         throw new InvalidDataException($"Unknown value '{name}' for enum '{enumDefinition.Name}'.");
     }
 
-    private static string EnumName(int number, ProtoEnum enumDefinition) =>
-        enumDefinition.Values.TryGetValue(number, out var name) ? name : number.ToString(CultureInfo.InvariantCulture);
+    private static object EnumJsonValue(int number, ProtoEnum enumDefinition) =>
+        enumDefinition.Values.TryGetValue(number, out var name) ? name : number;
 
     private static int WireType(string type) => type switch
     {
@@ -530,9 +543,15 @@ internal static class GrpcWireCodec
         return sb.ToString();
     }
 
-    private static ulong ToVarint(JsonElement value) => value.ValueKind == JsonValueKind.String
-        ? ulong.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : unchecked((ulong)long.Parse(value.GetString()!, CultureInfo.InvariantCulture))
-        : value.TryGetUInt64(out var unsigned) ? unsigned : unchecked((ulong)value.GetInt64());
+    private static T ReadInteger<T>(JsonElement value, ProtoField field) where T : IBinaryInteger<T>
+    {
+        var text = value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText();
+        return T.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+            ? number : throw NumberOutOfRange(field);
+    }
+
+    private static InvalidDataException NumberOutOfRange(ProtoField field) =>
+        new($"Field '{field.Name}' must be a number in the range of protobuf type '{field.Type}'.");
 
     private static void WriteLengthDelimited(Stream output, byte[] bytes) { WriteVarint(output, (ulong)bytes.Length); output.Write(bytes); }
     private static void WriteVarint(Stream output, ulong value) { while (value >= 0x80) { output.WriteByte((byte)(value | 0x80)); value >>= 7; } output.WriteByte((byte)value); }

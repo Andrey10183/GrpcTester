@@ -17,6 +17,7 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 builder.Services.AddGrpc();
+builder.Services.AddGrpcReflection();
 await using var app = builder.Build();
 app.MapGrpcService<UtilityService>();
 app.MapGrpcService<TimeZoneService>();
@@ -30,6 +31,7 @@ app.MapGrpcService<WellKnownTypesService>();
 app.MapGrpcService<ExceptionTestService>();
 app.MapGrpcService<StreamingTestService>();
 app.MapGrpcService<CertificateTestService>();
+app.MapGrpcReflectionService();
 app.MapGet("/", () => $"gRPC test server is running. Use a gRPC client on http://localhost:{httpPort}.");
 await app.StartAsync();
 var certificatePath = TlsTestCertificate.WritePublicCertificate(certificate);

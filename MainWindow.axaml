@@ -10,6 +10,61 @@
     <Style Selector="TreeViewItem.protoBranch /template/ Grid#PART_Header">
       <Setter Property="Background" Value="Transparent"/>
     </Style>
+    <Style Selector="TreeViewItem.activeWorkspace TextBlock.workspaceTitle, Button.activeRpc TextBlock.rpcTitle">
+      <Setter Property="Foreground" Value="{DynamicResource TealAccentBrush}"/>
+    </Style>
+    <Style Selector="TreeViewItem.activeWorkspace Border.workspaceIndicator, Button.activeRpc Border.rpcIndicator">
+      <Setter Property="Background" Value="{DynamicResource TealAccentBrush}"/>
+    </Style>
+    <Style Selector="TreeViewItem.activeRpcFile TextBlock.protoTitle, TreeViewItem.activeRpcService TextBlock.serviceTitle">
+      <Setter Property="Foreground" Value="{DynamicResource RpcPathBrush}"/>
+    </Style>
+    <Style Selector="Button.destructiveAction">
+      <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ErrorBrush}"/>
+    </Style>
+    <Style Selector="Button#CollectionEditApply:not(.destructiveAction)">
+      <Setter Property="Background" Value="{DynamicResource SelectionBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource SelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+    </Style>
+    <Style Selector="Button.previewAction">
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="CornerRadius" Value="14"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+    </Style>
+    <Style Selector="Button.previewClose">
+      <Setter Property="ToolTip.Tip" Value="Close"/>
+      <Setter Property="Content" Value="Close"/>
+      <Setter Property="ContentTemplate">
+        <DataTemplate>
+          <Path Width="10" Height="10" Data="M 1,1 L 9,9 M 9,1 L 1,9" Stretch="Uniform"
+                Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.5" StrokeLineCap="Round"/>
+        </DataTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.previewCopy">
+      <Setter Property="Content" Value="Copy"/>
+      <Setter Property="ContentTemplate">
+        <DataTemplate>
+          <Path Width="12" Height="12" Data="M 4,4 H 13 V 14 H 4 Z M 2,11 H 1 V 1 H 10 V 2"
+                Stretch="Uniform" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.25"
+                StrokeLineCap="Round" StrokeJoin="Round"/>
+        </DataTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.previewCopy.copied">
+      <Setter Property="ContentTemplate">
+        <DataTemplate>
+          <Path Width="12" Height="12" Data="M 1,6 L 4,9 L 11,2" Stretch="Uniform"
+                Stroke="{DynamicResource SuccessBrush}" StrokeThickness="1.75" StrokeLineCap="Round" StrokeJoin="Round"/>
+        </DataTemplate>
+      </Setter>
+    </Style>
     <Style Selector="TextBlock.sectionLabel">
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
@@ -184,7 +239,7 @@
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
-      <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+      <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
       <Setter Property="BorderThickness" Value="0"/>
     </Style>
@@ -193,15 +248,37 @@
       <Setter Property="Height" Value="11"/>
       <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}"/>
     </Style>
-    <Style Selector="Button.fileAction.previewFile:pointerover Path.fileActionIcon">
+    <Style Selector="Button.fileAction:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.fileAction:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.fileAction:flyout-open /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.fileAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+    </Style>
+    <Style Selector="Ellipse.workspaceMenuDot">
+      <Setter Property="Fill" Value="{DynamicResource SecondaryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.fileAction:pointerover Ellipse.workspaceMenuDot,
+                     Button.fileAction:flyout-open Ellipse.workspaceMenuDot,
+                     Button.fileAction:focus-visible Ellipse.workspaceMenuDot">
+      <Setter Property="Fill" Value="{DynamicResource TealAccentBrush}"/>
+    </Style>
+    <Style Selector="Button.previewFile:pointerover Path.fileActionIcon,
+                     Button.previewFile:focus-visible Path.fileActionIcon">
       <Setter Property="Stroke" Value="{DynamicResource TealAccentBrush}"/>
     </Style>
-    <Style Selector="Button.fileAction.removeFile:pointerover Path.fileActionIcon">
+    <Style Selector="Button.removeFile:pointerover Path.fileActionIcon,
+                     Button.removeFile:focus-visible Path.fileActionIcon">
       <Setter Property="Stroke" Value="{DynamicResource ErrorBrush}"/>
     </Style>
   </Window.Styles>
-  <Grid RowDefinitions="56,*" ColumnDefinitions="260,*" Background="{DynamicResource CanvasBrush}">
-    <Border Grid.Row="0" Grid.ColumnSpan="2" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource CanvasBrush}">
+  <Grid Name="MainLayout" RowDefinitions="56,*" Background="{DynamicResource CanvasBrush}">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="260" MinWidth="220" MaxWidth="450"/>
+      <ColumnDefinition Width="8"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+    <Border Grid.Row="0" Grid.ColumnSpan="3" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource CanvasBrush}">
       <Grid ColumnDefinitions="2*,*">
         <Viewbox Grid.Column="1" Name="HeaderCircuit" Stretch="Fill" Height="48" VerticalAlignment="Center" IsHitTestVisible="False">
           <Canvas Width="432" Height="48">
@@ -254,18 +331,26 @@
                 Margin="0,0,24,0" ToolTip.Tip="Settings" AutomationProperties.Name="Settings" Click="Settings_Click"/>
       </Grid>
     </Border>
-    <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
-      <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16,20,16,16">
-        <StackPanel Spacing="4" Margin="0,0,0,16"><TextBlock Name="WorkspaceLabel" Text="WORKSPACE" Classes="sectionLabel"/></StackPanel>
-        <Button Grid.Row="1" Name="LoadProtoButton" HorizontalAlignment="Stretch" Click="LoadProto_Click"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><TextBlock Text="＋" Foreground="{DynamicResource InfoBrush}"/><TextBlock Text="Open .proto"/></StackPanel></Button>
-        <TreeView Grid.Row="2" Name="ServiceTree" Margin="0,18,0,0"/>
+    <Border Grid.Row="1" Background="{DynamicResource PanelBrush}">
+      <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16,20,4,16">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+          <TextBlock Name="WorkspaceLabel" Text="WORKSPACES" Classes="sectionLabel" VerticalAlignment="Center"/>
+          <Button Grid.Column="1" Name="WorkspacesMenuButton"/>
+        </Grid>
+        <Border Grid.Row="1" Height="1" Margin="0,5,0,6" Background="{DynamicResource DividerBrush}"/>
+        <TreeView Grid.Row="2" Name="ServiceTree" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
         <StackPanel Grid.Row="3" Spacing="6"><Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,8,0,8"/><TextBlock Name="FileLabel" FontSize="11" Foreground="{DynamicResource HintBrush}" TextTrimming="CharacterEllipsis"/><TextBlock Text="proto3 · unary and streaming" FontSize="10" Foreground="{DynamicResource HintBrush}"/></StackPanel>
       </Grid>
     </Border>
-    <Grid Grid.Row="1" Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="24,20,24,16">
+    <Border Grid.Row="1" Grid.Column="1" Width="1" HorizontalAlignment="Center"
+            Background="{DynamicResource DividerBrush}" IsHitTestVisible="False"/>
+    <GridSplitter Name="WorkspaceDivider" Grid.Row="1" Grid.Column="1" Classes="editorDivider"
+                  ResizeDirection="Columns" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                  AutomationProperties.Name="Resize Workspaces panel"/>
+    <Grid Grid.Row="1" Grid.Column="2" RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="24,20,24,16">
       <StackPanel Spacing="4"><TextBlock Text="REQUEST" Classes="sectionLabel"/><TextBlock Name="MethodTitle" Text="Select a method" FontSize="22" FontWeight="SemiBold"/><TextBlock Name="MethodSubtitle" Text="Load a .proto file to browse its services and methods" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12"/></StackPanel>
       <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,16,0,12" ClipToBounds="True">
-       <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,4,8,4">
+       <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" Margin="0,4,8,4">
         <Border Background="{DynamicResource ControlBrush}" CornerRadius="5,0,0,5" Padding="12,0">
           <ToggleSwitch Name="AddressTlsSwitch" OffContent="HTTP" OnContent="TLS" FontSize="12" MinWidth="84"
                         VerticalAlignment="Center" ToolTip.Tip="Switch between HTTP and TLS"
@@ -301,6 +386,8 @@
             <TextBlock Text="Send"/>
           </StackPanel>
         </Button>
+        <Button Grid.Column="5" Name="CancelCallButton" Content="Cancel" Click="CancelCall_Click"
+                IsVisible="False" Margin="8,0,0,0" Classes="toolbarAction"/>
        </Grid>
       </Border>
       <Grid Grid.Row="2" ColumnDefinitions="110,*,Auto,Auto,Auto">
@@ -412,7 +499,7 @@
       </Grid>
       <Border Grid.Row="4" Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="12,9" Margin="0,12,0,0"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8"><Ellipse Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource HintBrush}" VerticalAlignment="Center"/><TextBlock Name="StatusText" Text="Ready · select a method to begin" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/></StackPanel></Border>
     </Grid>
-    <Border Grid.Row="1" Grid.Column="1" Name="ProtoErrorNotice" IsVisible="False"
+    <Border Grid.Row="1" Grid.Column="2" Name="ProtoErrorNotice" IsVisible="False"
             Margin="16,8,24,0" Padding="16" MaxWidth="440" VerticalAlignment="Top" HorizontalAlignment="Right"
             Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1" CornerRadius="6">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -426,7 +513,7 @@
                 Click="DismissProtoError_Click"/>
       </Grid>
     </Border>
-    <Grid Grid.Row="1" Grid.ColumnSpan="2" Name="SettingsLayer" IsVisible="False"
+    <Grid Grid.Row="1" Grid.ColumnSpan="3" Name="SettingsLayer" IsVisible="False"
           KeyboardNavigation.TabNavigation="Cycle" KeyDown="Settings_KeyDown">
       <Grid.Styles>
         <Style Selector="RadioButton.layoutOption">
@@ -452,7 +539,7 @@
                 </Grid>
                 <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="10,6,10,3">
                   <StackPanel Spacing="2">
-                    <TextBlock Text="Request and response layout" FontSize="12"/>
+                    <TextBlock Text="Workspace layout" FontSize="12"/>
                     <Grid ColumnDefinitions="*,*">
                       <RadioButton Name="HorizontalLayoutOption" Classes="layoutOption" GroupName="EditorLayout"
                                    Content="Horizontal" IsChecked="True"/>
@@ -478,15 +565,28 @@
         </Grid>
       </Border>
     </Grid>
-    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="ProtoPreview" IsVisible="False"
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="ProtoPreview" IsVisible="False"
           Background="Transparent" KeyboardNavigation.TabNavigation="Cycle">
       <Border MaxWidth="900" Margin="40" Padding="20" CornerRadius="8" BorderThickness="1"
               BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource PanelBrush}">
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
             <TextBlock Name="ProtoPreviewTitle" FontSize="16" FontWeight="SemiBold"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            <Button Grid.Column="1" Content="Close" Click="CloseProtoPreview_Click"/>
+            <TextBlock Grid.Column="1" Name="ProtoExportStatus" FontSize="12" MaxWidth="240" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SecondaryTextBrush}"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <Button Grid.Column="2" Name="ProtoPreviewSave" Classes="previewAction" IsVisible="False"
+                    ToolTip.Tip="Save .proto and imports" AutomationProperties.Name="Save .proto and imports"
+                    Click="SaveReflectedProto_Click">
+              <Path Width="12" Height="12" Data="M3 11 V16 H15 V11 M9 2 V12 M5 8 L9 12 L13 8"
+                    Stretch="Uniform" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.25"
+                    StrokeLineCap="Round" StrokeJoin="Round"/>
+            </Button>
+            <Button Grid.Column="3" Name="ProtoPreviewCopy" Classes="previewAction previewCopy" ToolTip.Tip="Copy .proto source"
+                    AutomationProperties.Name="Copy .proto source" Click="CopyProtoPreview_Click"/>
+            <Button Grid.Column="4" Classes="previewAction previewClose" AutomationProperties.Name="Close .proto preview"
+                    Click="CloseProtoPreview_Click"/>
           </Grid>
           <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
             <TextBox Name="ProtoSearchBox" Watermark="Find in .proto" AutomationProperties.Name="Find in proto"
@@ -520,7 +620,7 @@
         </Grid>
       </Border>
     </Grid>
-    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="TimestampPanel" IsVisible="False"
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="TimestampPanel" IsVisible="False"
           Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="TimestampPanel_KeyDown">
       <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
       <Border Width="344" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14"
@@ -585,7 +685,7 @@
         </StackPanel>
       </Border>
     </Grid>
-    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="DurationPanel" IsVisible="False"
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="DurationPanel" IsVisible="False"
           Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="DurationPanel_KeyDown">
       <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
       <Border Width="456" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
@@ -632,7 +732,43 @@
         </StackPanel>
       </Border>
     </Grid>
-    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="AnyTypePanel" IsVisible="False"
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="BytesPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="BytesPanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="440" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="12">
+          <TextBlock Name="BytesPanelTitle" FontSize="16" FontWeight="SemiBold"/>
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+            <ComboBox Name="BytesFormatPicker" AutomationProperties.Name="Byte representation"
+                      SelectionChanged="BytesFormat_SelectionChanged">
+              <ComboBoxItem Content="UTF-8"/>
+              <ComboBoxItem Content="Hex"/>
+              <ComboBoxItem Content="Base64"/>
+            </ComboBox>
+            <TextBlock Grid.Column="1" Name="BytesCount" FontSize="12" VerticalAlignment="Center"
+                       HorizontalAlignment="Right" Foreground="{DynamicResource SecondaryTextBrush}"/>
+          </Grid>
+          <TextBox Name="BytesInput" MinHeight="86" MaxHeight="240" AcceptsReturn="True" TextWrapping="Wrap"
+                   FontFamily="Cascadia Code,Consolas,monospace" AutomationProperties.Name="Bytes value"
+                   TextChanged="BytesInput_TextChanged"/>
+          <TextBlock Name="BytesError" IsVisible="False" FontSize="12" TextWrapping="Wrap"
+                     Foreground="{DynamicResource ErrorBrush}"/>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Button Name="BytesLoadFileButton" Content="Load file…" HorizontalAlignment="Left" Click="LoadBytesFile_Click"/>
+            <Button Name="BytesSaveFileButton" Content="Save as…" HorizontalAlignment="Left" Click="SaveBytesFile_Click"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <Button Name="BytesCloseButton" Content="Cancel" Click="CloseBytes_Click"/>
+              <Button Name="BytesApplyButton" Content="Apply" Click="ApplyBytes_Click"
+                      Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}"
+                      Foreground="{DynamicResource TextOnAccentBrush}"/>
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="AnyTypePanel" IsVisible="False"
           Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="AnyTypePanel_KeyDown">
       <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
       <Border Width="456" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
@@ -660,26 +796,125 @@
         </StackPanel>
       </Border>
     </Grid>
-    <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Name="MapEntryPanel" IsVisible="False"
-          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="MapEntryPanel_KeyDown">
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="CollectionEditPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="CollectionEditPanel_KeyDown">
       <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
       <Border Width="392" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
               CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
               Background="{DynamicResource PanelBrush}">
         <StackPanel Spacing="12">
-          <TextBlock Text="Add map entry" FontSize="16" FontWeight="SemiBold"/>
-          <StackPanel Spacing="6">
+          <TextBlock Name="CollectionEditTitle" FontSize="16" FontWeight="SemiBold"/>
+          <StackPanel Name="MapKeyFields" Spacing="6">
             <TextBlock Name="MapKeyLabel" Classes="sectionLabel"/>
             <TextBox Name="MapKeyInput" AutomationProperties.Name="Map key"/>
           </StackPanel>
-          <TextBlock Name="MapKeyError" IsVisible="False" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/>
+          <ListBox Name="CollectionChoices" MaxHeight="220" Background="{DynamicResource CanvasBrush}"
+                   AutomationProperties.Name="Collection items" SelectionChanged="CollectionChoices_SelectionChanged"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ScrollViewer Name="CollectionValueForm" IsVisible="False" MaxHeight="260"
+                        HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Name="CollectionValueFields" Spacing="8"/>
+          </ScrollViewer>
+          <TextBlock Name="CollectionEditError" IsVisible="False" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="Cancel" Click="CancelMapEntry_Click"/>
-            <Button Name="MapEntryApply" Content="Add" Background="{DynamicResource SelectionBrush}"
-                    BorderBrush="{DynamicResource SelectionBrush}" Foreground="{DynamicResource TextOnAccentBrush}"
-                    Click="ApplyMapEntry_Click"/>
+            <Button Content="Cancel" Click="CancelCollectionEdit_Click"/>
+            <Button Name="CollectionValueEdit" Content="Edit" Click="BeginCollectionValueEdit_Click"/>
+            <Button Name="CollectionEditApply" Click="ApplyCollectionEdit_Click"/>
           </StackPanel>
         </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="ReflectionPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="ReflectionPanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="8">
+          <TextBlock Name="ReflectionTitle" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Name="ReflectionDestination" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}"/>
+          <TextBlock Name="ReflectionActivity" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+          <ListBox Name="ReflectionServices" MinHeight="90" MaxHeight="240" SelectionMode="Multiple,Toggle"
+                   AutomationProperties.Name="Services to load" SelectionChanged="ReflectionServices_SelectionChanged"
+                   Background="{DynamicResource CanvasBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ScrollViewer Name="ReflectionChanges" IsVisible="False" MaxHeight="280"
+                        HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <SelectableTextBlock Name="ReflectionChangeList" FontSize="12" LineHeight="19" TextWrapping="Wrap"
+                                 AutomationProperties.LiveSetting="Polite"/>
+          </ScrollViewer>
+          <TextBlock Name="ReflectionError" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="ReflectionCancel" Content="Cancel" Click="CancelReflection_Click"/>
+            <Button Name="ReflectionLoad" Content="Load selected" Click="LoadReflectedServices_Click"
+                    Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}"
+                    Foreground="{DynamicResource TextOnAccentBrush}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="WorkspaceDialog" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="WorkspaceDialog_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="388" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="12">
+          <TextBlock Name="WorkspaceDialogTitle" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Name="WorkspaceDialogMessage" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}"/>
+          <TextBox Name="WorkspaceNameInput" Watermark="Workspace name" AutomationProperties.Name="Workspace name"/>
+          <TextBlock Name="WorkspaceNameError" Text="Enter a workspace name." IsVisible="False"
+                     Foreground="{DynamicResource ErrorBrush}"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="WorkspaceDialogCancel" Content="Cancel" Click="CancelWorkspaceDialog_Click"/>
+            <Button Name="WorkspaceDialogApply" Click="ApplyWorkspaceDialog_Click"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="ResponseJsonPreview" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border MaxWidth="900" Margin="40" Padding="20" CornerRadius="8" BorderThickness="1"
+              BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource PanelBrush}">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Text="JSON preview" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Name="ResponseJsonPreviewCopy" Classes="previewAction previewCopy" ToolTip.Tip="Copy formatted JSON"
+                    AutomationProperties.Name="Copy formatted JSON" Click="CopyResponseJsonPreview_Click"/>
+            <Button Grid.Column="2" Name="ResponseJsonPreviewClose" Classes="previewAction previewClose"
+                    AutomationProperties.Name="Close JSON preview" Click="CloseResponseJsonPreview_Click"/>
+          </Grid>
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <TextBox Name="ResponseJsonSearchBox" Watermark="Find in JSON" AutomationProperties.Name="Find in JSON"
+                     TextChanged="ResponseJsonSearch_TextChanged"/>
+            <TextBlock Grid.Column="1" Name="ResponseJsonSearchCount" MinWidth="60" TextAlignment="Center"
+                       VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            <Button Grid.Column="2" Name="ResponseJsonSearchPrevious" Content="↑" Padding="10,4" IsEnabled="False"
+                    VerticalAlignment="Center" ToolTip.Tip="Previous match (Shift+Enter)"
+                    AutomationProperties.Name="Previous match" Click="ResponseJsonSearchPrevious_Click"/>
+            <Button Grid.Column="3" Name="ResponseJsonSearchNext" Content="↓" Padding="10,4" IsEnabled="False"
+                    VerticalAlignment="Center" ToolTip.Tip="Next match (Enter)"
+                    AutomationProperties.Name="Next match" Click="ResponseJsonSearchNext_Click"/>
+          </Grid>
+          <Border Grid.Row="2" Padding="12" CornerRadius="6" BorderThickness="1"
+                  BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource CanvasBrush}">
+            <TextBox Name="ResponseJsonPreviewEditor" Classes="jsonEditor" IsReadOnly="True"
+                     AutomationProperties.Name="Formatted response JSON"/>
+          </Border>
+        </Grid>
       </Border>
     </Grid>
   </Grid>
