@@ -85,6 +85,7 @@ public partial class MainWindow : Window
         AboutVersion.Text = Title;
         _callButtonDefaultContent = CallButton.Content;
         RestoreWorkspaces();
+        InitializeSeasonalEffects();
         Opened += (_, _) => ScheduleSelectedRpcReveal();
         ThemeSwitch.IsChecked = _isLightTheme;
         ThemeSwitch.IsCheckedChanged += ThemeSwitch_Changed;
@@ -1697,6 +1698,7 @@ public partial class MainWindow : Window
         var state = new WorkspaceFile
         {
             Theme = _isLightTheme ? "Light" : "Dark",
+            ShowSeasonalEffects = _showSeasonalEffects,
             SidebarWidth = WorkspacesColumn.Width.Value,
             ActiveWorkspaceId = _activeWorkspace.Id,
             Workspaces = _workspaces

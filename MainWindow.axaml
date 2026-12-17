@@ -361,6 +361,32 @@
         <StackPanel Classes="inline" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="16,0,0,0">
           <Image Classes="brandMark" Source="{DynamicResource BrandImage}"/>
           <TextBlock Text="gRPC Tester" FontSize="16" FontWeight="SemiBold"/>
+          <Viewbox Name="SeasonalTree" IsVisible="False" Width="42" Height="44" Margin="8,0,0,0"
+                   VerticalAlignment="Center" IsHitTestVisible="False">
+            <Canvas Width="42" Height="46">
+              <Path Fill="#080E17" Opacity="0.22" Data="M3 42 Q21 38 39 42 Q21 47 3 42 Z"/>
+              <Path Fill="#926047" Data="M18 34 H24 V42 H18 Z"/>
+              <Path Fill="#237862" Stroke="#205C50" StrokeThickness="0.8" StrokeJoin="Round"
+                    Data="M21 7 L31 20 H27 L35 29 H30 L39 39 Q21 44 3 39 L12 29 H7 L15 20 H11 Z"/>
+              <Path Fill="#379880" Data="M21 8 L30 20 Q22 22 13 19 Z M18 21 Q23 23 27 21 L33 29 Q20 32 9 29 Z"/>
+              <Path Fill="#60B29C" Opacity="0.65" Data="M20 12 L15 19 H13 L19 11 Z M14 23 L10 29 H8 L13 22 Z M11 33 L6 38 L4 38 L10 32 Z"/>
+              <Path Stroke="#EAC781" StrokeThickness="1" StrokeLineCap="Round"
+                    Data="M15 17 Q21 21 28 17 M11 25 Q21 30 31 25 M7 34 Q21 41 35 33"/>
+              <Canvas Name="SeasonalGarland" Width="42" Height="46">
+                <Ellipse Canvas.Left="16" Canvas.Top="17.4" Width="3.1" Height="3.1" Fill="#FFCB6A"/>
+                <Ellipse Canvas.Left="24" Canvas.Top="17.7" Width="3.0" Height="3.0" Fill="#FF8D9A"/>
+                <Ellipse Canvas.Left="12" Canvas.Top="25.2" Width="3.1" Height="3.1" Fill="#FF9D72"/>
+                <Ellipse Canvas.Left="19.8" Canvas.Top="26.8" Width="3.2" Height="3.2" Fill="#8EF4E3"/>
+                <Ellipse Canvas.Left="27.5" Canvas.Top="25.3" Width="3.0" Height="3.0" Fill="#D3ACFF"/>
+                <Ellipse Canvas.Left="9" Canvas.Top="34.2" Width="3.1" Height="3.1" Fill="#8EF4E3"/>
+                <Ellipse Canvas.Left="16.2" Canvas.Top="36" Width="3.3" Height="3.3" Fill="#FF8D9A"/>
+                <Ellipse Canvas.Left="24" Canvas.Top="36" Width="3.0" Height="3.0" Fill="#FFD77A"/>
+                <Ellipse Canvas.Left="31.2" Canvas.Top="34.1" Width="3.1" Height="3.1" Fill="#B4CBFF"/>
+              </Canvas>
+              <Path Fill="#FFD579" Stroke="#C58D39" StrokeThickness="0.65" StrokeJoin="Round"
+                    Data="M21 1 L22.4 4.1 L25.8 4.4 L23.2 6.7 L24 10 L21 8.3 L18 10 L18.8 6.7 L16.2 4.4 L19.6 4.1 Z"/>
+            </Canvas>
+          </Viewbox>
         </StackPanel>
         <Button Grid.Column="1" Name="SettingsButton" Content="⚙" FontSize="17" Padding="8,4" HorizontalAlignment="Right"
                 Margin="0,0,24,0" ToolTip.Tip="Settings" AutomationProperties.Name="Settings" Click="Settings_Click"/>
@@ -588,6 +614,8 @@
         </Grid>
       </Border>
     </Grid>
+    <local:SeasonalSnowOverlay Name="SeasonalSnow" Grid.RowSpan="2" Grid.ColumnSpan="3"
+                               IsVisible="False" IsHitTestVisible="False" ClipToBounds="True"/>
     <Border Grid.Row="1" Grid.Column="2" Name="ProtoErrorNotice" IsVisible="False"
             Margin="16,8,24,0" Padding="16" MaxWidth="440" VerticalAlignment="Top" HorizontalAlignment="Right"
             Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1" CornerRadius="6">
@@ -636,6 +664,16 @@
                                    Content="Vertical"/>
                     </Grid>
                   </StackPanel>
+                </Border>
+                <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="10,5">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="Holiday effects" FontSize="12"/>
+                      <TextBlock Text="Dec 17 – Jan 15" FontSize="10" Foreground="{DynamicResource HintBrush}"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" Name="SeasonalEffectsSwitch" OnContent="On" OffContent="Off"
+                                  FontSize="12" MinHeight="26" AutomationProperties.Name="Holiday effects"/>
+                  </Grid>
                 </Border>
               </StackPanel>
             </Border>

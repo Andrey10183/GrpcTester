@@ -35,6 +35,7 @@ public partial class MainWindow
     private sealed class WorkspaceFile
     {
         public string Theme { get; set; } = "Dark";
+        public bool ShowSeasonalEffects { get; set; }
         public double? SidebarWidth { get; set; }
         public Guid ActiveWorkspaceId { get; set; }
         public List<Workspace>? Workspaces { get; set; }
@@ -107,6 +108,7 @@ public partial class MainWindow
         if (saved.SidebarWidth is { } width && double.IsFinite(width) && width > 0)
             WorkspacesColumn.Width = new GridLength(Math.Clamp(width, WorkspacesColumn.MinWidth, WorkspacesColumn.MaxWidth));
         _isLightTheme = string.Equals(saved.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        _showSeasonalEffects = saved.ShowSeasonalEffects;
         ApplyTheme();
         _activeWorkspace = _workspaces.Find(workspace => workspace.Id == saved.ActiveWorkspaceId) ?? _workspaces[0];
         ApplyWorkspace();
