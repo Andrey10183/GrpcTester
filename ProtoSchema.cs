@@ -109,7 +109,7 @@ public partial class MainWindow
                 reflection.Services.Contains(GrpcReflectionTransport.ServiceName(root.Package, service.Name), StringComparer.Ordinal))
             .SelectMany(service => service.Methods.Select(method =>
             new ServiceMethod(service.Name, method.Name, method.InputType.TrimStart('.'), method.OutputType.TrimStart('.'),
-                method.ClientStreaming, method.ServerStreaming))).ToList();
+                method.ClientStreaming, method.ServerStreaming, GoogleHttpAnnotation.ReadRoute(method.Options)))).ToList();
         return new(name, sourcePath, content, root.Package ?? "", messages, enums, methods, imports, reflection);
     }
 

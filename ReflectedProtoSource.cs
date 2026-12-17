@@ -188,10 +188,37 @@ internal sealed class ReflectedProtoSource(string? syntax)
             var input = (method.ClientStreaming ? "stream " : "") + method.InputType;
             var output = (method.ServerStreaming ? "stream " : "") + method.OutputType;
             var signature = $"rpc {method.Name} ({input}) returns ({output})";
-            if (method.Options?.Deprecated == true) Block(signature, () => Line("option deprecated = true;"));
-            else Line(signature + ";");
+            var deprecated = method.Options?.Deprecated == true;
+            var http = GoogleHttpAnnotation.Read(method.Options);
+            if (!deprecated && http is null)
+            {
+                Line(signature + ";");
+                continue;
+            }
+            Block(signature, () =>
+            {
+                if (deprecated) Line("option deprecated = true;");
+                if (http is not null) Block("option (google.api.http) =", () => WriteHttpRule(http), ";");
+            });
         }
     });
+
+    private void WriteHttpRule(Dictionary<string, object?> rule)
+    {
+        foreach (var field in GoogleHttpAnnotation.BindingFields)
+        {
+            if (rule.GetValueOrDefault(field.Name) is string text) Line($"{field.Name}: {Quote(text)}");
+            else if (field.Name == "custom" && rule.GetValueOrDefault("custom") is Dictionary<string, object?> custom)
+                Block("custom:", () =>
+                {
+                    if (custom.GetValueOrDefault("kind") is string kind) Line($"kind: {Quote(kind)}");
+                    if (custom.GetValueOrDefault("path") is string path) Line($"path: {Quote(path)}");
+                });
+        }
+
+        foreach (var binding in GoogleHttpAnnotation.AdditionalBindings(rule))
+            Block("additional_bindings:", () => WriteHttpRule(binding));
+    }
 
     private void WriteReserved(IEnumerable<string> numbers, IEnumerable<string> names)
     {
@@ -201,13 +228,13 @@ internal sealed class ReflectedProtoSource(string? syntax)
         if (identifiers.Length > 0) Line($"reserved {identifiers};");
     }
 
-    private void Block(string header, Action body)
+    private void Block(string header, Action body, string suffix = "")
     {
         Line(header + " {");
         _indent++;
         body();
         _indent--;
-        Line("}");
+        Line("}" + suffix);
     }
 
     private void Line(string text = "")

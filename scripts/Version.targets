@@ -1,0 +1,91 @@
+<Project>
+  <UsingTask TaskName="GetGrpcTesterBuildNumber" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <CounterFile ParameterType="System.String" Required="true" />
+      <RequestedNumber ParameterType="System.String" />
+      <Number ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Diagnostics" />
+      <Using Namespace="System.Globalization" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Threading" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        if (!string.IsNullOrEmpty(RequestedNumber))
+        {
+            if (!ushort.TryParse(RequestedNumber, NumberStyles.None, CultureInfo.InvariantCulture, out var requested) ||
+                requested == 0)
+            {
+                Log.LogError("GrpcTesterBuildNumber must be an integer from 1 to 65535.");
+                return false;
+            }
+            Number = requested.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(CounterFile));
+        var wait = Stopwatch.StartNew();
+        FileStream counterLock;
+        while (true)
+        {
+            try
+            {
+                counterLock = File.Open(CounterFile + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                break;
+            }
+            catch (IOException) when (wait.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(50);
+            }
+        }
+
+        using (counterLock)
+        {
+            var exists = File.Exists(CounterFile);
+            ushort previous = 0;
+            if (exists && !ushort.TryParse(File.ReadAllText(CounterFile).Trim(), NumberStyles.None,
+                CultureInfo.InvariantCulture, out previous))
+            {
+                Log.LogError("Invalid gRPC Tester build counter in '{0}'.", CounterFile);
+                return false;
+            }
+            if (previous == ushort.MaxValue)
+            {
+                Log.LogError("gRPC Tester has used all 65535 build numbers for this release version.");
+                return false;
+            }
+
+            var next = (previous + 1).ToString(CultureInfo.InvariantCulture);
+            var temporary = CounterFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, next);
+                if (exists) File.Replace(temporary, CounterFile, null);
+                else File.Move(temporary, CounterFile);
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+            Number = next;
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="PrepareGrpcTesterVersion" BeforeTargets="GetAssemblyVersion"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(VersionPrefix)', '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'))"
+           Text="VersionPrefix must be in MAJOR.MINOR.PATCH format." />
+    <GetGrpcTesterBuildNumber CounterFile="$(MSBuildProjectDirectory)/.build-version/$(VersionPrefix).txt"
+                             RequestedNumber="$(GrpcTesterBuildNumber)">
+      <Output TaskParameter="Number" PropertyName="_GrpcTesterResolvedBuildNumber" />
+    </GetGrpcTesterBuildNumber>
+    <PropertyGroup>
+      <AssemblyVersion>$(VersionPrefix).0</AssemblyVersion>
+      <FileVersion>$(VersionPrefix).$(_GrpcTesterResolvedBuildNumber)</FileVersion>
+      <InformationalVersion>$(VersionPrefix)+build.$(_GrpcTesterResolvedBuildNumber)</InformationalVersion>
+    </PropertyGroup>
+  </Target>
+</Project>

@@ -206,6 +206,16 @@ public partial class MainWindow
         }
         state.RequestDrafts = drafts.Values.ToList();
 
+        if (state.SavedRequests is { } savedRequests)
+        {
+            for (var index = 0; index < savedRequests.Count; index++)
+            {
+                var saved = savedRequests[index];
+                if (FindRefreshedFile(saved.Request.Key) is { } file && file.SourcePath != saved.Request.SourcePath)
+                    savedRequests[index] = saved with { Request = saved.Request with { SourcePath = file.SourcePath, FileName = file.Name } };
+            }
+        }
+
         var selected = state.SelectedMethod ?? state.RequestDraft?.Key;
         var refreshSelection = false;
         if (selected is not null && previous.Any(selected.MatchesDocument))

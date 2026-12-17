@@ -581,4 +581,5 @@ internal sealed record ProtoField(int Number, string Name, string Type, bool Rep
     bool Optional = false, string? MapKeyType = null);
 internal sealed record ProtoMessage(string Name, IReadOnlyList<ProtoField> Fields);
 internal sealed record ProtoEnum(string Name, IReadOnlyDictionary<int, string> Values, IReadOnlyDictionary<string, int> Numbers);
-internal sealed record ServiceMethod(string Service, string Name, string Input, string Output, bool ClientStreaming, bool ServerStreaming);
+internal sealed record ServiceMethod(string Service, string Name, string Input, string Output, bool ClientStreaming, bool ServerStreaming,
+    (string Verb, string Path)? HttpRoute = null);

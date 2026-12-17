@@ -9,7 +9,7 @@ namespace GrpcTester;
 
 public sealed class JsonFieldOverlay : Control
 {
-    public enum BadgeKind { Timestamp, Duration, Any, Enum, Boolean, OptionalBoolean, Oneof, Repeated, Map, CollectionCount, JsonPreview, Bytes }
+    public enum BadgeKind { Timestamp, Duration, Any, Enum, Boolean, OptionalBoolean, Oneof, Repeated, Map, CollectionCount, JsonPreview, Bytes, Cron }
     public sealed record Annotation(int Offset, string Text, string Path, BadgeKind Kind, int Length, string? Label = null, bool CanManage = false);
     public sealed record BadgeEdit(Annotation Annotation, Rect Bounds, bool ManageCollection = false);
     private const double CollectionActionsWidth = 18;
@@ -103,12 +103,18 @@ public sealed class JsonFieldOverlay : Control
             foreach (var annotation in group)
             {
                 var dropDown = annotation.CanManage || annotation.Kind is BadgeKind.Enum or BadgeKind.OptionalBoolean or BadgeKind.Oneof;
-                using var label = annotation.Label is { } text
-                    ? new TextLayout(text, new Typeface(FontFamily.Default), 10, foreground) : null;
+                var cron = annotation.Kind == BadgeKind.Cron;
+                var available = Math.Min(230, viewport.Width - Math.Max(0, x) - 12);
+                var caption = cron && available < 30 ? "Cron" : annotation.Label;
+                using var label = caption is { } text
+                    ? new TextLayout(text, new Typeface(FontFamily.Default), 10, foreground,
+                        textTrimming: cron ? TextTrimming.CharacterEllipsis : TextTrimming.None,
+                        maxWidth: cron && available >= 30 ? available : double.PositiveInfinity)
+                    : null;
                 var arrowWidth = annotation.CanManage ? CollectionActionsWidth : dropDown ? (label is null ? 20 : 10) : 0;
                 var width = (label is null ? 0 : label.Width + 10) + arrowWidth;
                 var badgeX = x;
-                if (!badgePlaced && annotation.Kind is BadgeKind.JsonPreview or BadgeKind.Bytes)
+                if (!badgePlaced && annotation.Kind is BadgeKind.JsonPreview or BadgeKind.Bytes or BadgeKind.Cron)
                     badgeX = Math.Clamp(x, 0, Math.Max(0, viewport.Width - width - 2));
                 if (badgeX < 0 || badgeX + width + 1 > viewport.Width) continue;
                 var height = label is null ? 14 : label.Height + 2;

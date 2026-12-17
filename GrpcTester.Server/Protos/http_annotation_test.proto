@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package grpc_tester;
+option csharp_namespace = "GrpcTester.Server";
+
+import "google/api/annotations.proto";
+
+service HttpAnnotationTestService {
+  rpc GetItem(HttpAnnotationItemRequest) returns (HttpAnnotationItemResponse) {
+    option (google.api.http) = {
+      post: "/v1/test/items/{id}",
+      body: "*"
+    };
+  }
+}
+
+message HttpAnnotationItemRequest {
+  string id = 1;
+}
+
+message HttpAnnotationItemResponse {
+  string id = 1;
+  string name = 2;
+}

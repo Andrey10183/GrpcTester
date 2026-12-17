@@ -47,17 +47,22 @@
         </DataTemplate>
       </Setter>
     </Style>
-    <Style Selector="Button.previewCopy">
+    <Style Selector="Button.copyAction">
       <Setter Property="Content" Value="Copy"/>
       <Setter Property="ContentTemplate">
         <DataTemplate>
-          <Path Width="12" Height="12" Data="M 4,4 H 13 V 14 H 4 Z M 2,11 H 1 V 1 H 10 V 2"
-                Stretch="Uniform" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.25"
+          <Path Classes="copyGlyph" Data="M 4,4 H 13 V 14 H 4 Z M 2,11 H 1 V 1 H 10 V 2"
+                Stretch="Uniform" StrokeThickness="1.25"
                 StrokeLineCap="Round" StrokeJoin="Round"/>
         </DataTemplate>
       </Setter>
     </Style>
-    <Style Selector="Button.previewCopy.copied">
+    <Style Selector="Path.copyGlyph">
+      <Setter Property="Width" Value="12"/>
+      <Setter Property="Height" Value="12"/>
+      <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.copyAction.copied">
       <Setter Property="ContentTemplate">
         <DataTemplate>
           <Path Width="12" Height="12" Data="M 1,6 L 4,9 L 11,2" Stretch="Uniform"
@@ -70,13 +75,7 @@
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
     </Style>
-    <Style Selector="StackPanel.editorHeading">
-      <Setter Property="Spacing" Value="12"/>
-      <Setter Property="Margin" Value="16,0"/>
-      <Setter Property="Orientation" Value="Horizontal"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-    <Style Selector="StackPanel.editorHeading > TextBlock, StackPanel.inline > TextBlock">
+    <Style Selector="StackPanel.inline > TextBlock">
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style Selector="Image.brandMark">
@@ -232,6 +231,42 @@
       <Setter Property="Margin" Value="0,4,8,0"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
+    <Style Selector="Grid.editorHeader">
+      <Setter Property="ColumnSpacing" Value="10"/>
+      <Setter Property="Margin" Value="16,0,8,0"/>
+    </Style>
+    <Style Selector="Grid.editorHeader > TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.editorHeaderAction">
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="26"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Path.editorHeaderIcon">
+      <Setter Property="Width" Value="14"/>
+      <Setter Property="Height" Value="14"/>
+      <Setter Property="Stretch" Value="Uniform"/>
+      <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}"/>
+      <Setter Property="StrokeThickness" Value="1.25"/>
+      <Setter Property="StrokeLineCap" Value="Round"/>
+      <Setter Property="StrokeJoin" Value="Round"/>
+    </Style>
+    <Style Selector="Button.editorHeaderAction:pointerover Path.editorHeaderIcon,
+                     Button.editorHeaderAction:flyout-open Path.editorHeaderIcon,
+                     Button.editorHeaderAction:focus-visible Path.editorHeaderIcon">
+      <Setter Property="Stroke" Value="{DynamicResource TealAccentBrush}"/>
+    </Style>
+    <Style Selector="Button.editorHeaderAction Path.copyGlyph">
+      <Setter Property="Width" Value="14"/>
+      <Setter Property="Height" Value="14"/>
+    </Style>
+    <Style Selector="Button.editorHeaderAction:pointerover Path.copyGlyph,
+                     Button.editorHeaderAction:focus-visible Path.copyGlyph">
+      <Setter Property="Stroke" Value="{DynamicResource TealAccentBrush}"/>
+    </Style>
     <Style Selector="Button.fileAction">
       <Setter Property="Width" Value="28"/>
       <Setter Property="Height" Value="28"/>
@@ -348,7 +383,25 @@
                   ResizeDirection="Columns" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                   AutomationProperties.Name="Resize Workspaces panel"/>
     <Grid Grid.Row="1" Grid.Column="2" RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="24,20,24,16">
-      <StackPanel Spacing="4"><TextBlock Text="REQUEST" Classes="sectionLabel"/><TextBlock Name="MethodTitle" Text="Select a method" FontSize="22" FontWeight="SemiBold"/><TextBlock Name="MethodSubtitle" Text="Load a .proto file to browse its services and methods" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12"/></StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Text="REQUEST" Classes="sectionLabel"/>
+        <WrapPanel Orientation="Horizontal">
+          <TextBlock Name="MethodTitle" Text="Select a method" FontSize="22" FontWeight="SemiBold" Margin="0,0,10,0"
+                     VerticalAlignment="Center"/>
+          <Border Name="MethodHttpBadge" IsVisible="False" VerticalAlignment="Center" MaxWidth="350"
+                  Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                  BorderThickness="1" CornerRadius="5" Padding="7,3">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+              <TextBlock Name="MethodHttpVerb" Foreground="{DynamicResource TealAccentBrush}" FontSize="10" FontWeight="SemiBold"
+                         VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="1" Name="MethodHttpPath" Foreground="{DynamicResource SecondaryTextBrush}"
+                         FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+        </WrapPanel>
+        <TextBlock Name="MethodSubtitle" Text="Load a .proto file to browse its services and methods"
+                   Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12"/>
+      </StackPanel>
       <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,16,0,12" ClipToBounds="True">
        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" Margin="0,4,8,4">
         <Border Background="{DynamicResource ControlBrush}" CornerRadius="5,0,0,5" Padding="12,0">
@@ -416,14 +469,22 @@
         <Grid Name="UnaryBody" ColumnDefinitions="*,12,*" Background="{DynamicResource CanvasBrush}">
           <Grid RowDefinitions="40,*">
             <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="16,0,8,0">
-                <TextBlock Text="Request body" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+              <Grid Name="RequestToolbar" Classes="editorHeader" ColumnDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Text="Request body" FontSize="12" FontWeight="SemiBold"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
                 <TextBlock Grid.Column="2" Name="RequestHint" Text="· edit values before sending" FontSize="11"
-                           Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource HintBrush}" TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                <Button Grid.Column="3" Name="FormatRequestButton" Content="Format JSON"
-                        FontSize="11" Padding="8,3" VerticalAlignment="Center" Click="FormatRequest_Click"/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
+                  <Button Name="SavedRequestsButton" Classes="editorHeaderAction" IsEnabled="False"
+                          AutomationProperties.Name="Saved requests" ToolTip.Tip="Saved requests">
+                    <Path Name="SavedRequestsGlyph" Classes="editorHeaderIcon" IsHitTestVisible="False"/>
+                  </Button>
+                  <Button Name="FormatRequestButton" Classes="editorHeaderAction" AutomationProperties.Name="Format JSON"
+                          ToolTip.Tip="Format JSON" Click="FormatRequest_Click">
+                    <Path Name="FormatRequestGlyph" Classes="editorHeaderIcon" IsHitTestVisible="False"/>
+                  </Button>
+                </StackPanel>
               </Grid>
             </Border>
             <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12"><TextBox Name="RequestEditor" Classes="jsonEditor"/></Border>
@@ -432,12 +493,15 @@
                         AutomationProperties.Name="Resize request and response panels"/>
           <Grid Name="UnaryResponsePane" Grid.Column="2" RowDefinitions="40,*">
             <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12" Margin="16,0">
-                <TextBlock Text="Response" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+              <Grid Name="ResponseToolbar" Classes="editorHeader" ColumnDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Text="Response" FontSize="12" FontWeight="SemiBold"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
                 <TextBlock Grid.Column="2" Name="ResponseHint" Text="· response will appear here" FontSize="11"
-                           Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource HintBrush}" TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                <Button Grid.Column="3" Name="CopyResponseButton" Classes="editorHeaderAction copyAction"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" IsEnabled="False" Click="CopyResponse_Click"
+                        AutomationProperties.Name="Copy response JSON" ToolTip.Tip="Copy response JSON"/>
               </Grid>
             </Border>
             <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0,0,6,6" Padding="16,12">
@@ -454,14 +518,22 @@
               <RowDefinition Height="Auto" SharedSizeGroup="StreamFooter"/>
             </Grid.RowDefinitions>
             <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="16,0,8,0">
-                <TextBlock Text="Request stream" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+              <Grid Name="StreamRequestToolbar" Classes="editorHeader" ColumnDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Text="Request stream" FontSize="12" FontWeight="SemiBold"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
                 <TextBlock Grid.Column="2" Name="StreamRequestHint" Text="· edit stream messages" FontSize="11"
-                           Foreground="{DynamicResource HintBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource HintBrush}" TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                <Button Grid.Column="3" Name="FormatStreamRequestButton" Content="Format JSON"
-                        FontSize="11" Padding="8,3" VerticalAlignment="Center" Click="FormatRequest_Click"/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
+                  <Button Name="StreamSavedRequestsButton" Classes="editorHeaderAction" IsEnabled="False"
+                          AutomationProperties.Name="Saved requests" ToolTip.Tip="Saved requests">
+                    <Path Name="StreamSavedRequestsGlyph" Classes="editorHeaderIcon" IsHitTestVisible="False"/>
+                  </Button>
+                  <Button Name="FormatStreamRequestButton" Classes="editorHeaderAction" AutomationProperties.Name="Format JSON"
+                          ToolTip.Tip="Format JSON" Click="FormatRequest_Click">
+                    <Path Name="FormatStreamRequestGlyph" Classes="editorHeaderIcon" IsHitTestVisible="False"/>
+                  </Button>
+                </StackPanel>
               </Grid>
             </Border>
             <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,0" Padding="8,3">
@@ -485,7 +557,15 @@
               <RowDefinition Height="Auto" SharedSizeGroup="StreamFooter"/>
             </Grid.RowDefinitions>
             <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Background="{DynamicResource ControlBrush}">
-              <StackPanel Classes="editorHeading"><TextBlock Text="Response stream" FontSize="12" FontWeight="SemiBold"/><TextBlock Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/><TextBlock Name="StreamResponseCount" Text="0 messages" FontSize="11" Foreground="{DynamicResource HintBrush}"/></StackPanel>
+              <Grid Name="StreamResponseToolbar" Classes="editorHeader" ColumnDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Text="Response stream" FontSize="12" FontWeight="SemiBold"/>
+                <TextBlock Grid.Column="1" Text="JSON" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <TextBlock Grid.Column="2" Name="StreamResponseCount" Text="0 messages" FontSize="11"
+                           Foreground="{DynamicResource HintBrush}" TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="3" Name="CopyStreamResponseButton" Classes="editorHeaderAction copyAction"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" IsEnabled="False" Click="CopyResponse_Click"
+                        AutomationProperties.Name="Copy selected response JSON" ToolTip.Tip="Copy selected response JSON"/>
+              </Grid>
             </Border>
             <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,0" Padding="8,3">
               <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Name="StreamResponseTabs" Orientation="Horizontal" Spacing="5"/></ScrollViewer>
@@ -497,7 +577,16 @@
           </Grid>
         </Grid>
       </Grid>
-      <Border Grid.Row="4" Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="12,9" Margin="0,12,0,0"><StackPanel Classes="inline" Orientation="Horizontal" Spacing="8"><Ellipse Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource HintBrush}" VerticalAlignment="Center"/><TextBlock Name="StatusText" Text="Ready · select a method to begin" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/></StackPanel></Border>
+      <Border Grid.Row="4" Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="12,9" Margin="0,12,0,0">
+        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="8">
+          <Ellipse Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource HintBrush}" VerticalAlignment="Center"/>
+          <TextBlock Name="StatusText" Grid.Column="1" Text="Ready · select a method to begin" FontSize="11"
+                     Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+          <TextBlock Name="SavedRequestCheck" Grid.Row="1" Grid.Column="1" IsVisible="False" Margin="0,3,0,0"
+                     FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </Grid>
+      </Border>
     </Grid>
     <Border Grid.Row="1" Grid.Column="2" Name="ProtoErrorNotice" IsVisible="False"
             Margin="16,8,24,0" Padding="16" MaxWidth="440" VerticalAlignment="Top" HorizontalAlignment="Right"
@@ -583,7 +672,7 @@
                     Stretch="Uniform" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.25"
                     StrokeLineCap="Round" StrokeJoin="Round"/>
             </Button>
-            <Button Grid.Column="3" Name="ProtoPreviewCopy" Classes="previewAction previewCopy" ToolTip.Tip="Copy .proto source"
+            <Button Grid.Column="3" Name="ProtoPreviewCopy" Classes="previewAction copyAction" ToolTip.Tip="Copy .proto source"
                     AutomationProperties.Name="Copy .proto source" Click="CopyProtoPreview_Click"/>
             <Button Grid.Column="4" Classes="previewAction previewClose" AutomationProperties.Name="Close .proto preview"
                     Click="CloseProtoPreview_Click"/>
@@ -884,6 +973,54 @@
         </StackPanel>
       </Border>
     </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="SavedRequestsRunPanel" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="SavedRequestsRunPanel_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="540" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Saved request results" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Name="SavedRequestsRunMethod" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}"/>
+          <TextBlock Name="SavedRequestsRunProgress" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <ScrollViewer MaxHeight="300" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Name="SavedRequestsRunRows" Spacing="9" Margin="0,3,8,3"/>
+          </ScrollViewer>
+          <Button Name="SavedRequestsRunAction" Click="SavedRequestsRunAction_Click" HorizontalAlignment="Right"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="SavedRequestDialog" IsVisible="False"
+          Background="Transparent" KeyboardNavigation.TabNavigation="Cycle" KeyDown="SavedRequestDialog_KeyDown">
+      <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
+      <Border Width="388" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
+              CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+              Background="{DynamicResource PanelBrush}">
+        <StackPanel Spacing="8">
+          <TextBlock Name="SavedRequestDialogTitle" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Name="SavedRequestDeleteMessage" IsVisible="False" TextWrapping="Wrap"
+                     Foreground="{DynamicResource SecondaryTextBrush}"/>
+          <StackPanel Name="SavedRequestFields" Spacing="8">
+            <TextBox Name="SavedRequestName" Watermark="Request name" AutomationProperties.Name="Request name" MaxLength="120"/>
+            <TextBox Name="SavedRequestNote" Watermark="Note (optional)" AutomationProperties.Name="Request note"
+                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70" MaxHeight="140"/>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Text="Expected gRPC status" FontSize="12" VerticalAlignment="Center"/>
+              <ComboBox Grid.Column="1" Name="SavedRequestStatus" MinWidth="155" AutomationProperties.Name="Expected gRPC status"/>
+            </Grid>
+            <TextBlock Name="SavedRequestError" IsVisible="False" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="SavedRequestCancelButton" Content="Cancel" Click="CancelSavedRequest_Click"/>
+            <Button Name="SaveNamedRequestButton" Content="Save" Click="ApplySavedRequest_Click"
+                    Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource SelectionBrush}"
+                    Foreground="{DynamicResource TextOnAccentBrush}"/>
+            <Button Name="DeleteNamedRequestButton" Content="Delete" Classes="destructiveAction" IsVisible="False"
+                    Click="ApplySavedRequest_Click"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
     <Grid Grid.RowSpan="2" Grid.ColumnSpan="3" Name="ResponseJsonPreview" IsVisible="False"
           Background="Transparent" KeyboardNavigation.TabNavigation="Cycle">
       <Border Background="{DynamicResource CanvasBrush}" Opacity="0.72"/>
@@ -892,7 +1029,7 @@
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
           <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <TextBlock Text="JSON preview" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            <Button Grid.Column="1" Name="ResponseJsonPreviewCopy" Classes="previewAction previewCopy" ToolTip.Tip="Copy formatted JSON"
+            <Button Grid.Column="1" Name="ResponseJsonPreviewCopy" Classes="previewAction copyAction" ToolTip.Tip="Copy formatted JSON"
                     AutomationProperties.Name="Copy formatted JSON" Click="CopyResponseJsonPreview_Click"/>
             <Button Grid.Column="2" Name="ResponseJsonPreviewClose" Classes="previewAction previewClose"
                     AutomationProperties.Name="Close JSON preview" Click="CloseResponseJsonPreview_Click"/>

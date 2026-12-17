@@ -10,12 +10,12 @@ internal static class GrpcStreamingTransport
 
     public static async Task CallServerStreamingAsync(string address, string package, ServiceMethod serviceMethod,
         byte[] request, IReadOnlyList<GrpcMetadata> metadata, string? trustedCertificateBase64,
-        Func<byte[], Task> onResponse, CancellationToken cancellationToken = default)
+        Func<byte[], Task> onResponse, CancellationToken cancellationToken = default, GrpcResponseStatus? responseStatus = null)
     {
         var resources = CreateHandler(trustedCertificateBase64);
         using var trustedCertificate = resources.Certificate;
         using var handler = resources.Handler;
-        using var client = new HttpClient(handler);
+        using var client = new HttpClient(responseStatus?.Track(handler) ?? handler);
         using var channel = GrpcChannel.ForAddress(GrpcTransport.BuildBaseUri(address), new GrpcChannelOptions { HttpClient = client });
         var method = CreateMethod(serviceMethod, MethodType.ServerStreaming, package);
         using var call = channel.CreateCallInvoker().AsyncServerStreamingCall(method, null,
@@ -27,12 +27,12 @@ internal static class GrpcStreamingTransport
 
     public static async Task<byte[]> CallClientStreamingAsync(string address, string package, ServiceMethod serviceMethod,
         IReadOnlyList<byte[]> requests, IReadOnlyList<GrpcMetadata> metadata, string? trustedCertificateBase64,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, GrpcResponseStatus? responseStatus = null)
     {
         var resources = CreateHandler(trustedCertificateBase64);
         using var trustedCertificate = resources.Certificate;
         using var handler = resources.Handler;
-        using var client = new HttpClient(handler);
+        using var client = new HttpClient(responseStatus?.Track(handler) ?? handler);
         using var channel = GrpcChannel.ForAddress(GrpcTransport.BuildBaseUri(address), new GrpcChannelOptions { HttpClient = client });
         var method = CreateMethod(serviceMethod, MethodType.ClientStreaming, package);
         using var call = channel.CreateCallInvoker().AsyncClientStreamingCall(method, null,
@@ -45,12 +45,12 @@ internal static class GrpcStreamingTransport
 
     public static async Task CallDuplexStreamingAsync(string address, string package, ServiceMethod serviceMethod,
         IReadOnlyList<byte[]> requests, IReadOnlyList<GrpcMetadata> metadata, string? trustedCertificateBase64,
-        Func<byte[], Task> onResponse, CancellationToken cancellationToken = default)
+        Func<byte[], Task> onResponse, CancellationToken cancellationToken = default, GrpcResponseStatus? responseStatus = null)
     {
         var resources = CreateHandler(trustedCertificateBase64);
         using var trustedCertificate = resources.Certificate;
         using var handler = resources.Handler;
-        using var client = new HttpClient(handler);
+        using var client = new HttpClient(responseStatus?.Track(handler) ?? handler);
         using var channel = GrpcChannel.ForAddress(GrpcTransport.BuildBaseUri(address), new GrpcChannelOptions { HttpClient = client });
         var method = CreateMethod(serviceMethod, MethodType.DuplexStreaming, package);
         using var call = channel.CreateCallInvoker().AsyncDuplexStreamingCall(method, null,
@@ -80,10 +80,10 @@ internal static class GrpcStreamingTransport
 
     public static GrpcDuplexSession StartInteractiveDuplexStreaming(string address, string package, ServiceMethod serviceMethod,
         IReadOnlyList<GrpcMetadata> metadata, string? trustedCertificateBase64, Func<byte[], Task> onResponse,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, GrpcResponseStatus? responseStatus = null)
     {
         var resources = CreateHandler(trustedCertificateBase64);
-        var client = new HttpClient(resources.Handler);
+        var client = new HttpClient(responseStatus?.Track(resources.Handler) ?? resources.Handler);
         try
         {
             var channel = GrpcChannel.ForAddress(GrpcTransport.BuildBaseUri(address), new GrpcChannelOptions { HttpClient = client });

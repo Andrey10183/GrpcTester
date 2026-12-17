@@ -51,6 +51,11 @@ public partial class MainWindow
             !(state.RequestDrafts ?? []).Any(draft => draft.Key == legacy.Key))
             drafts.Add(legacy with { SourcePath = legacyPath });
 
+        var savedRequests = new List<SavedRequest>();
+        foreach (var request in state.SavedRequests ?? [])
+            if (PortablePath(request.Request.Key) is { } path)
+                savedRequests.Add(request with { Request = request.Request with { SourcePath = path } });
+
         MethodKey? selected = null;
         if ((state.SelectedMethod ?? state.RequestDraft?.Key) is { } method && PortablePath(method) is { } selectedPath)
             selected = method with { SourcePath = selectedPath, FileName = null };
@@ -68,6 +73,7 @@ public partial class MainWindow
                 ServerCertificate = state.ServerCertificate,
                 Protos = protos,
                 RequestDrafts = drafts,
+                SavedRequests = savedRequests.Count > 0 ? savedRequests : null,
                 SelectedMethod = selected
             }
         };
@@ -102,6 +108,13 @@ public partial class MainWindow
             (state.RequestDrafts?.Any(draft => draft is null || !ValidKey(draft.Key) ||
                 draft.StreamMessages?.Any(message => message is null) == true) ?? false))
             throw new InvalidDataException("The workspace contains an invalid saved method or request draft.");
+
+        if (state.SavedRequests?.Any(saved => saved is null || string.IsNullOrWhiteSpace(saved.Name) ||
+                saved.Note is null || !Enum.IsDefined(saved.ExpectedStatus) ||
+                saved.Request is not { } request || !ValidKey(request.Key) ||
+                request.StreamMessages?.Any(message => message is null) == true ||
+                (request.Text is null && request.StreamMessages is not { Count: > 0 })) == true)
+            throw new InvalidDataException("The workspace contains an invalid saved request.");
 
         if (state.ServerCertificate is { } saved)
         {

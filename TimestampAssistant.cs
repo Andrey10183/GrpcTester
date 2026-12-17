@@ -607,17 +607,24 @@ public partial class MainWindow
             foreach (var (name, value) in obj)
                 AddResponseCaptions(value, $"{path}.{name}", captions);
         }
-        else if (node is JsonValue value && value.TryGetValue<string>(out var text) &&
-                 text.AsSpan().TrimStart() is ['{' or '[', ..])
+        else if (node is JsonValue value && value.TryGetValue<string>(out var text))
         {
-            try
+            if (CronDescription.Describe(text) is { } schedule)
             {
-                using var embedded = JsonDocument.Parse(text);
-                AddBadgeCaption(captions, value, new("View formatted JSON", path, BadgeKind.JsonPreview, "View JSON"));
+                AddBadgeCaption(captions, value, new($"Cron · {schedule}\nTime zone depends on the scheduler.",
+                    path, BadgeKind.Cron, schedule));
             }
-            catch (JsonException)
+            else if (text.AsSpan().TrimStart() is ['{' or '[', ..])
             {
-                // This string starts with a JSON delimiter but is ordinary response text.
+                try
+                {
+                    using var embedded = JsonDocument.Parse(text);
+                    AddBadgeCaption(captions, value, new("View formatted JSON", path, BadgeKind.JsonPreview, "View JSON"));
+                }
+                catch (JsonException)
+                {
+                    // This string starts with a JSON delimiter but is ordinary response text.
+                }
             }
         }
     }

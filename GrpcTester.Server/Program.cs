@@ -20,6 +20,7 @@ builder.Services.AddGrpc();
 builder.Services.AddGrpcReflection();
 await using var app = builder.Build();
 app.MapGrpcService<UtilityService>();
+app.MapGrpcService<HttpAnnotationTestService>();
 app.MapGrpcService<TimeZoneService>();
 app.MapGrpcService<ImportExampleService>();
 app.MapGrpcService<CatalogService>();

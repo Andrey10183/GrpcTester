@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Globalization;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -28,6 +29,10 @@ public partial class MainWindow : Window
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static readonly Geometry PreviewFileIcon = Geometry.Parse("M2 1 H11 L16 6 V17 H2 Z M11 1 V6 H16 M6 9 H12 M6 13 H12");
     private static readonly Geometry TrashIcon = Geometry.Parse("M2 5 H16 M4 5 L5 17 H13 L14 5 M6 5 V1 H12 V5 M7.5 8 V14 M10.5 8 V14");
+    private static readonly Geometry FormatJsonIcon = Geometry.Parse(
+        "M5 2 H4 C3.2 2 3 2.8 3 3.6 V5.6 C3 7 2.4 8 1.5 8 C2.4 8 3 9 3 10.4 V12.4 C3 13.2 3.2 14 4 14 H5 " +
+        "M11 2 H12 C12.8 2 13 2.8 13 3.6 V5.6 C13 7 13.6 8 14.5 8 C13.6 8 13 9 13 10.4 V12.4 C13 13.2 12.8 14 12 14 H11 " +
+        "M6.5 5.5 H9.5 M6.5 8 H9.5 M6.5 10.5 H9.5");
     private List<ProtoDocument> _documents => _activeWorkspace.Documents;
     private readonly List<MetadataEntry> _metadata = [];
     private readonly List<string> _streamRequests = [];
@@ -52,11 +57,13 @@ public partial class MainWindow : Window
     private bool _isClosed;
     private Button? _previewOpener;
     private TextBox? _responseJsonPreviewOpener;
-    private readonly Dictionary<Button, CancellationTokenSource> _previewCopyOperations = [];
+    private readonly Dictionary<Button, CancellationTokenSource> _copyFeedbackOperations = [];
     private sealed record ErrorSource(string Name, string Content, int Line, int Column);
     private ErrorSource? _errorSource;
 
-    private readonly string _applicationVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    private static readonly string ApplicationVersion =
+        typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ??
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "";
 
     public MainWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrpcTester", "settings.json"))
     {
@@ -67,12 +74,14 @@ public partial class MainWindow : Window
         _statePath = statePath;
         InitializeComponent();
         InitializeWorkspacesMenu();
+        InitializeSavedRequests();
+        FormatRequestGlyph.Data = FormatStreamRequestGlyph.Data = FormatJsonIcon;
         RemoveCertificateIcon.Data = TrashIcon;
         ServiceTree.Tapped += ProtoTree_Tapped;
         InitializeTimestampInputs();
         ProtoPreview.AddHandler(KeyDownEvent, ProtoPreview_KeyDown, RoutingStrategies.Tunnel);
         ResponseJsonPreview.AddHandler(KeyDownEvent, ResponseJsonPreview_KeyDown, RoutingStrategies.Tunnel);
-        Title = $"gRPC Tester v{_applicationVersion}";
+        Title = $"gRPC Tester v{ApplicationVersion}";
         AboutVersion.Text = Title;
         _callButtonDefaultContent = CallButton.Content;
         RestoreWorkspaces();
@@ -104,9 +113,12 @@ public partial class MainWindow : Window
         {
             _isClosed = true;
             _callCancellation?.Cancel();
+            _savedRequestsRun?.Cancel();
             CloseReflectionPanel();
-            ResetPreviewCopyFeedback(ProtoPreviewCopy);
-            ResetPreviewCopyFeedback(ResponseJsonPreviewCopy);
+            ResetCopyFeedback(ProtoPreviewCopy);
+            ResetCopyFeedback(ResponseJsonPreviewCopy);
+            ResetCopyFeedback(CopyResponseButton);
+            ResetCopyFeedback(CopyStreamResponseButton);
         };
     }
 
@@ -365,6 +377,7 @@ public partial class MainWindow : Window
     {
         if (!CanManageWorkspaces) return;
         _loadingProto = true;
+        UpdateSavedRequestsAvailability();
         CallButton.IsEnabled = ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = false;
         try
         {
@@ -390,6 +403,7 @@ public partial class MainWindow : Window
         finally
         {
             _loadingProto = false;
+            UpdateSavedRequestsAvailability();
             if (!_isClosed) CallButton.IsEnabled = ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = true;
         }
     }
@@ -719,7 +733,7 @@ public partial class MainWindow : Window
         ProtoPreviewSave.IsVisible = reflection is not null;
         ProtoExportStatus.Text = "";
         ResetProtoSearch(content);
-        ResetPreviewCopyFeedback(ProtoPreviewCopy);
+        ResetCopyFeedback(ProtoPreviewCopy);
         ProtoPreviewTitle.Text = errorLine > 0 ? $"{name} · line {errorLine}" : name;
         if (errorLine > 0 && errorColumn > 0) ProtoPreviewTitle.Text += $", column {errorColumn}";
         ProtoSource.Inlines = ProtoSyntax.Highlight(content);
@@ -767,7 +781,7 @@ public partial class MainWindow : Window
     {
         ProtoPreview.IsVisible = false;
         _protoPreviewReflection = null;
-        ResetPreviewCopyFeedback(ProtoPreviewCopy);
+        ResetCopyFeedback(ProtoPreviewCopy);
         ResetProtoSearch(null);
         ProtoSource.ClearSelection();
         ProtoSource.Inlines?.Clear();
@@ -779,7 +793,7 @@ public partial class MainWindow : Window
     private void CloseProtoPreview_Click(object? sender, RoutedEventArgs e) => CloseProtoPreview();
 
     private async void CopyProtoPreview_Click(object? sender, RoutedEventArgs e) =>
-        await CopyPreviewAsync(ProtoPreviewCopy, _protoSearchSource);
+        await CopyTextAsync(ProtoPreviewCopy, _protoSearchSource);
 
     private async void RemoveProto_Click(object? sender, RoutedEventArgs e)
     {
@@ -800,10 +814,13 @@ public partial class MainWindow : Window
 
     private void ClearMethodSelection()
     {
+        ClearLoadedSavedRequest();
         _selectedDocument = null;
         _selectedMethod = null;
         UpdateSelectedMethodHighlight();
         MethodTitle.Text = "Select a method";
+        UpdateSavedRequestsAvailability();
+        UpdateHttpRouteBadge(null);
         MethodSubtitle.Text = "Load a .proto file to browse its services and methods";
         UnaryBody.IsVisible = true;
         StreamingBody.IsVisible = false;
@@ -821,6 +838,9 @@ public partial class MainWindow : Window
 
     private void ClearMethodResponse()
     {
+        ResetCopyFeedback(CopyResponseButton);
+        ResetCopyFeedback(CopyStreamResponseButton);
+        CopyResponseButton.IsEnabled = false;
         ResponseEditor.Text = StreamResponseEditor.Text = "";
         ResponseHint.Text = "· response will appear here";
         StreamResponseHint.Text = "Responses will appear here";
@@ -841,18 +861,17 @@ public partial class MainWindow : Window
 
     private void SelectMethod(BoundMethod bound, SavedRequestDraft? draft = null)
     {
+        ClearLoadedSavedRequest();
         _selectedDocument = bound.Document;
         _selectedMethod = bound.Method;
         UpdateSelectedMethodHighlight();
         UpdateFileLabel();
         MethodTitle.Text = bound.Method.Name;
+        RebuildSavedRequestsMenu();
+        UpdateHttpRouteBadge(bound.Method);
         MethodSubtitle.Text = $"{bound.Document.Name}  /  {bound.Method.Service}.{bound.Method.Name}  ·  {bound.Method.Input} → {bound.Method.Output}";
         var mockRequest = JsonSerializer.Serialize(CreateMock(bound.Document, bound.Method.Input, new HashSet<string>()), StateJsonOptions);
         var isStreaming = bound.Method.ClientStreaming || bound.Method.ServerStreaming;
-        var draftText = draft?.Text;
-        if (!bound.Method.ClientStreaming && draft?.StreamMessages is { Count: > 0 } previousMessages)
-            draftText = previousMessages[Math.Clamp(draft.StreamTab, 0, previousMessages.Count - 1)];
-        RequestEditor.Text = isStreaming ? mockRequest : draftText ?? mockRequest;
         RequestHint.Text = bound.Document.Messages.TryGetValue(bound.Method.Input, out var inputMessage)
             ? string.Join(" · ", new[]
             {
@@ -869,18 +888,7 @@ public partial class MainWindow : Window
         SendStreamMessageButton.IsVisible = isDuplex;
         SendStreamMessageButton.IsEnabled = false;
         UpdateCallButtonContent(isStreaming);
-        _streamRequests.Clear();
-        if (bound.Method.ClientStreaming)
-        {
-            if (draft?.StreamMessages is { Count: > 0 } messages) _streamRequests.AddRange(messages);
-            else _streamRequests.Add(draftText ?? mockRequest);
-        }
-        _selectedStreamRequest = Math.Clamp(draft?.StreamTab ?? 0, 0, Math.Max(0, _streamRequests.Count - 1));
-        StreamRequestEditor.Text = bound.Method.ClientStreaming
-            ? _streamRequests[_selectedStreamRequest]
-            : isStreaming ? draftText ?? mockRequest : mockRequest;
-        UpdateJsonAnnotations(RequestEditor, response: false);
-        UpdateJsonAnnotations(StreamRequestEditor, response: false);
+        RestoreRequestEditors(bound.Method, draft, mockRequest);
         StreamRequestHint.Text = bound.Method.ClientStreaming
             ? "Each tab is one message sent to the server"
             : "One request starts the response stream";
@@ -891,8 +899,43 @@ public partial class MainWindow : Window
             ? "Send messages individually in Interactive mode, or send all tabs as a batch."
             : bound.Method.ClientStreaming ? "All message tabs are sent as one client stream." : "One request starts a stream of responses.");
         AddStreamMessageButton.IsVisible = bound.Method.ClientStreaming;
-        RenderStreamRequestTabs();
         SetStatus(draft is null ? $"Request model generated · {bound.Method.Input}" : "Request draft restored", "SuccessBrush");
+    }
+
+    private static string? SavedRequestText(ServiceMethod method, SavedRequestDraft? draft)
+    {
+        if (!method.ClientStreaming && draft?.StreamMessages is { Count: > 0 } previousMessages)
+            return previousMessages[Math.Clamp(draft.StreamTab, 0, previousMessages.Count - 1)];
+        return draft?.Text;
+    }
+
+    private void RestoreRequestEditors(ServiceMethod method, SavedRequestDraft? draft, string mockRequest)
+    {
+        var draftText = SavedRequestText(method, draft);
+        var isStreaming = method.ClientStreaming || method.ServerStreaming;
+        RequestEditor.Text = isStreaming ? mockRequest : draftText ?? mockRequest;
+        _streamRequests.Clear();
+        if (method.ClientStreaming)
+        {
+            if (draft?.StreamMessages is { Count: > 0 } messages) _streamRequests.AddRange(messages);
+            else _streamRequests.Add(draftText ?? mockRequest);
+        }
+        _selectedStreamRequest = Math.Clamp(draft?.StreamTab ?? 0, 0, Math.Max(0, _streamRequests.Count - 1));
+        StreamRequestEditor.Text = method.ClientStreaming
+            ? _streamRequests[_selectedStreamRequest]
+            : isStreaming ? draftText ?? mockRequest : mockRequest;
+        UpdateJsonAnnotations(RequestEditor, response: false);
+        UpdateJsonAnnotations(StreamRequestEditor, response: false);
+        RenderStreamRequestTabs();
+    }
+
+    private void UpdateHttpRouteBadge(ServiceMethod? method)
+    {
+        var route = method?.HttpRoute;
+        MethodHttpBadge.IsVisible = route.HasValue;
+        MethodHttpVerb.Text = route?.Verb;
+        MethodHttpPath.Text = route?.Path;
+        ToolTip.SetTip(MethodHttpBadge, route is { } http ? $"{http.Verb} {http.Path}" : null);
     }
 
     private void RestoreRequestDrafts(WorkspaceState state)
@@ -961,7 +1004,7 @@ public partial class MainWindow : Window
             ResponseJsonPreviewEditor.Text = FormatJson(value);
             ResponseJsonPreviewEditor.CaretIndex = 0;
             ResetResponseJsonSearch();
-            ResetPreviewCopyFeedback(ResponseJsonPreviewCopy);
+            ResetCopyFeedback(ResponseJsonPreviewCopy);
             _responseJsonPreviewOpener = editor;
             ResponseJsonPreview.IsVisible = true;
             ResponseJsonPreviewClose.Focus();
@@ -973,14 +1016,23 @@ public partial class MainWindow : Window
     }
 
     private async void CopyResponseJsonPreview_Click(object? sender, RoutedEventArgs e) =>
-        await CopyPreviewAsync(ResponseJsonPreviewCopy, ResponseJsonPreviewEditor.Text);
+        await CopyTextAsync(ResponseJsonPreviewCopy, ResponseJsonPreviewEditor.Text);
 
-    private async Task CopyPreviewAsync(Button button, string? contents)
+    private async void CopyResponse_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { IsEnabled: true } button) return;
+        var contents = button == CopyStreamResponseButton
+            ? _streamResponses.ElementAtOrDefault(_selectedStreamResponse)
+            : ResponseEditor.Text;
+        await CopyTextAsync(button, contents);
+    }
+
+    private async Task CopyTextAsync(Button button, string? contents)
     {
         if (!button.IsEffectivelyVisible || contents is null) return;
-        if (_previewCopyOperations.Remove(button, out var previous)) previous.Cancel();
+        if (_copyFeedbackOperations.Remove(button, out var previous)) previous.Cancel();
         using var operation = new CancellationTokenSource();
-        _previewCopyOperations.Add(button, operation);
+        _copyFeedbackOperations.Add(button, operation);
         try
         {
             if (Clipboard is not { } clipboard) throw new InvalidOperationException("The clipboard is unavailable.");
@@ -996,14 +1048,14 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (_previewCopyOperations.GetValueOrDefault(button) == operation)
-                ResetPreviewCopyFeedback(button);
+            if (_copyFeedbackOperations.GetValueOrDefault(button) == operation)
+                ResetCopyFeedback(button);
         }
     }
 
-    private void ResetPreviewCopyFeedback(Button button)
+    private void ResetCopyFeedback(Button button)
     {
-        if (_previewCopyOperations.Remove(button, out var operation)) operation.Cancel();
+        if (_copyFeedbackOperations.Remove(button, out var operation)) operation.Cancel();
         button.Classes.Remove("copied");
     }
 
@@ -1013,7 +1065,7 @@ public partial class MainWindow : Window
     {
         ResponseJsonPreview.IsVisible = false;
         ResetResponseJsonSearch();
-        ResetPreviewCopyFeedback(ResponseJsonPreviewCopy);
+        ResetCopyFeedback(ResponseJsonPreviewCopy);
         ResponseJsonPreviewEditor.Text = "";
         _responseJsonPreviewOpener?.Focus();
         _responseJsonPreviewOpener = null;
@@ -1205,11 +1257,13 @@ public partial class MainWindow : Window
             StreamResponseTabs.Children.Add(button);
         }
         StreamResponseCount.Text = $"{_streamResponses.Count} {(_streamResponses.Count == 1 ? "message" : "messages")}";
+        CopyStreamResponseButton.IsEnabled = _streamResponses.Count > 0;
     }
 
     private void SelectStreamResponse_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: int index } || index < 0 || index >= _streamResponses.Count) return;
+        if (index != _selectedStreamResponse) ResetCopyFeedback(CopyStreamResponseButton);
         _selectedStreamResponse = index;
         StreamResponseEditor.Text = _streamResponses[index];
         RenderStreamResponseTabs();
@@ -1225,6 +1279,7 @@ public partial class MainWindow : Window
         {
             cancellationToken.ThrowIfCancellationRequested();
             _streamResponses.Add(responseJson);
+            ResetCopyFeedback(CopyStreamResponseButton);
             _selectedStreamResponse = _streamResponses.Count - 1;
             StreamResponseEditor.Text = responseJson;
             StreamResponseHint.Text = $"Received response {_streamResponses.Count}";
@@ -1319,7 +1374,7 @@ public partial class MainWindow : Window
 
     private async void Call_Click(object? sender, RoutedEventArgs e)
     {
-        if (!CallButton.IsEnabled) return;
+        if (!CallButton.IsEnabled || _savedRequestsRun is not null) return;
         if (_activeDuplexSession is not null)
         {
             await FinishInteractiveStreamAsync();
@@ -1332,8 +1387,12 @@ public partial class MainWindow : Window
             return;
         }
         var isStreaming = method.ClientStreaming || method.ServerStreaming;
+        SavedRequestCheck.IsVisible = false;
+        var savedRequest = SavedRequestForCall(method);
+        var responseStatus = savedRequest is null ? null : new GrpcResponseStatus();
         using var cancellation = new CancellationTokenSource(CallTimeout);
         _callCancellation = cancellation;
+        UpdateSavedRequestsAvailability();
         _callCancelledByUser = false;
 
         CallButton.IsEnabled = false;
@@ -1351,6 +1410,7 @@ public partial class MainWindow : Window
         CallButton.Content = busyContent;
         if (isStreaming)
         {
+            ResetCopyFeedback(CopyStreamResponseButton);
             _streamResponses.Clear();
             _selectedStreamResponse = 0;
             StreamResponseEditor.Text = "";
@@ -1359,31 +1419,26 @@ public partial class MainWindow : Window
         }
         else
         {
+            ResetCopyFeedback(CopyResponseButton);
+            CopyResponseButton.IsEnabled = false;
             ResponseEditor.Text = "";
             ResponseHint.Text = "· request in progress";
         }
         SetStatus($"Calling {method.Service}/{method.Name}…", "WarningBrush");
         var startedAt = Stopwatch.GetTimestamp();
-        NormalizeAddressInput();
-        var address = GetServerAddress();
-        var certificate = UsesTls(address) ? _serverCertificate?.DataBase64 : null;
+        var target = CaptureRpcTarget();
+        var rpc = new BoundMethod(document, method);
         try
         {
             if (string.IsNullOrWhiteSpace(AddressBox.Text))
                 throw new InvalidDataException("Enter a server address, for example localhost:50051.");
-            if (isStreaming) await CallStreamingAsync(document, method, startedAt, address, certificate, cancellation.Token);
+            if (isStreaming) await CallStreamingAsync(rpc, startedAt, target, cancellation.Token, responseStatus);
             else
             {
-                using var json = JsonDocument.Parse(RequestEditor.Text ?? "{}");
-                var messages = document.Messages;
-                if (!messages.TryGetValue(method.Input, out var input)) throw new InvalidDataException($"Request model {method.Input} was not found.");
-                if (!messages.TryGetValue(method.Output, out var output)) throw new InvalidDataException($"Response model {method.Output} was not found.");
-                var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, document.Enums);
-                var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
-                    .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-                var result = await GrpcTransport.CallAsync(address, document.Package, method, payload, output, messages, document.Enums, metadata, certificate, cancellation.Token);
+                var result = await CallUnaryAsync(rpc, RequestEditor.Text, target, cancellation.Token, responseStatus);
                 cancellation.Token.ThrowIfCancellationRequested();
                 ResponseEditor.Text = JsonSerializer.Serialize(result.Response, StateJsonOptions);
+                CopyResponseButton.IsEnabled = true;
                 ResponseHint.Text = $"· gRPC {result.Status} · {result.Endpoint}";
                 SetStatus($"Response received · {method.Service}/{method.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
             }
@@ -1393,7 +1448,7 @@ public partial class MainWindow : Window
             if (_isClosed) return;
             var message = cancellation.IsCancellationRequested
                 ? _callCancelledByUser ? "Call cancelled." : $"Call timed out after {CallTimeout.TotalSeconds:0} seconds."
-                : FormatCallError(ex, address);
+                : FormatCallError(ex, target.Address);
             if (isStreaming)
             {
                 StreamResponseEditor.Text = message;
@@ -1413,8 +1468,11 @@ public partial class MainWindow : Window
             _activeDuplexSession?.Dispose();
             _activeDuplexSession = null;
             _callCancellation = null;
+            UpdateSavedRequestsAvailability();
             if (!_isClosed)
             {
+                if (savedRequest is not null)
+                    ShowSavedRequestCheck(savedRequest, cancellation.IsCancellationRequested ? null : responseStatus?.Code);
                 CancelCallButton.IsVisible = false;
                 ServiceTree.IsEnabled = WorkspacesMenuButton.IsEnabled = InteractiveStreamCheckBox.IsEnabled = true;
                 SendStreamMessageButton.IsEnabled = false;
@@ -1452,21 +1510,44 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task CallStreamingAsync(ProtoDocument document, ServiceMethod method, long startedAt, string address,
-        string? certificate, CancellationToken cancellationToken)
+    private sealed record RpcTarget(string Address, string? Certificate, GrpcMetadata[] Metadata);
+
+    private RpcTarget CaptureRpcTarget()
     {
+        NormalizeAddressInput();
+        var address = GetServerAddress();
+        var certificate = UsesTls(address) ? _serverCertificate?.DataBase64 : null;
+        var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key))
+            .Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
+        return new(address, certificate, metadata);
+    }
+
+    private static Task<GrpcCallResult> CallUnaryAsync(BoundMethod rpc, string? text, RpcTarget target,
+        CancellationToken cancellationToken, GrpcResponseStatus? responseStatus)
+    {
+        var (document, method) = rpc;
+        using var json = JsonDocument.Parse(text ?? "{}");
         var messages = document.Messages;
         if (!messages.TryGetValue(method.Input, out var input)) throw new InvalidDataException($"Request model {method.Input} was not found.");
         if (!messages.TryGetValue(method.Output, out var output)) throw new InvalidDataException($"Response model {method.Output} was not found.");
-        var metadata = _metadata.Where(x => !string.IsNullOrWhiteSpace(x.Key)).Select(x => new GrpcMetadata(x.Key, x.Value)).ToArray();
-        var package = document.Package;
-        var enums = document.Enums;
-        Task OnResponse(byte[] frame) => AppendStreamResponseAsync(frame, output, messages, enums, cancellationToken);
+        var payload = GrpcWireCodec.Encode(json.RootElement, input, messages, document.Enums);
+        return GrpcTransport.CallAsync(target.Address, document.Package, method, payload, output, messages, document.Enums,
+            target.Metadata, target.Certificate, cancellationToken, responseStatus);
+    }
+
+    private async Task CallStreamingAsync(BoundMethod rpc, long startedAt, RpcTarget target,
+        CancellationToken cancellationToken, GrpcResponseStatus? responseStatus)
+    {
+        var (document, method) = rpc;
+        var messages = document.Messages;
+        if (!messages.TryGetValue(method.Output, out var output)) throw new InvalidDataException($"Response model {method.Output} was not found.");
+        Task OnResponse(byte[] frame) => AppendStreamResponseAsync(frame, output, messages, document.Enums, cancellationToken);
 
         if (method.ClientStreaming && method.ServerStreaming && InteractiveStreamCheckBox.IsChecked == true)
         {
-            _activeDuplexSession = GrpcStreamingTransport.StartInteractiveDuplexStreaming(address, package, method, metadata, certificate,
-                OnResponse, cancellationToken);
+            if (!messages.ContainsKey(method.Input)) throw new InvalidDataException($"Request model {method.Input} was not found.");
+            _activeDuplexSession = GrpcStreamingTransport.StartInteractiveDuplexStreaming(target.Address, document.Package, method,
+                target.Metadata, target.Certificate, OnResponse, cancellationToken, responseStatus);
             SendStreamMessageButton.IsEnabled = true;
             UpdateCallButtonContent(isStreaming: true);
             CallButton.IsEnabled = true;
@@ -1474,30 +1555,44 @@ public partial class MainWindow : Window
             SetStatus($"Interactive stream open · {method.Service}/{method.Name}", "InfoBrush");
             await _activeDuplexSession.Completion;
         }
-        else if (!method.ClientStreaming)
-        {
-            var request = EncodeStreamRequest(StreamRequestEditor.Text, input, messages, enums);
-            await GrpcStreamingTransport.CallServerStreamingAsync(address, package, method, request, metadata, certificate,
-                OnResponse, cancellationToken);
-        }
         else
         {
             SaveCurrentStreamRequest();
-            var requests = _streamRequests.Select(value => EncodeStreamRequest(value, input, messages, enums)).ToArray();
-            if (!method.ServerStreaming)
-            {
-                var response = await GrpcStreamingTransport.CallClientStreamingAsync(address, package, method, requests, metadata, certificate, cancellationToken);
-                await OnResponse(response);
-            }
-            else
-            {
-                await GrpcStreamingTransport.CallDuplexStreamingAsync(address, package, method, requests, metadata, certificate,
-                    OnResponse, cancellationToken);
-            }
+            await CallNonInteractiveStreamAsync(rpc, StreamRequestEditor.Text, _streamRequests, target, OnResponse,
+                cancellationToken, responseStatus);
         }
         cancellationToken.ThrowIfCancellationRequested();
         SetStatus($"Streaming completed · {method.Service}/{method.Name} · {FormatCallDuration(startedAt)}", "SuccessBrush");
         StreamResponseHint.Text = $"Stream completed · {_streamResponses.Count} response(s)";
+    }
+
+    private static async Task CallNonInteractiveStreamAsync(BoundMethod rpc, string? text, IReadOnlyList<string> streamMessages,
+        RpcTarget target, Func<byte[], Task> onResponse, CancellationToken cancellationToken, GrpcResponseStatus? responseStatus)
+    {
+        var (document, method) = rpc;
+        var messages = document.Messages;
+        var enums = document.Enums;
+        if (!messages.TryGetValue(method.Input, out var input)) throw new InvalidDataException($"Request model {method.Input} was not found.");
+        if (!method.ClientStreaming)
+        {
+            var request = EncodeStreamRequest(text, input, messages, enums);
+            await GrpcStreamingTransport.CallServerStreamingAsync(target.Address, document.Package, method, request,
+                target.Metadata, target.Certificate, onResponse, cancellationToken, responseStatus);
+            return;
+        }
+
+        var requests = streamMessages.Select(value => EncodeStreamRequest(value, input, messages, enums)).ToArray();
+        if (!method.ServerStreaming)
+        {
+            var response = await GrpcStreamingTransport.CallClientStreamingAsync(target.Address, document.Package, method,
+                requests, target.Metadata, target.Certificate, cancellationToken, responseStatus);
+            await onResponse(response);
+        }
+        else
+        {
+            await GrpcStreamingTransport.CallDuplexStreamingAsync(target.Address, document.Package, method, requests,
+                target.Metadata, target.Certificate, onResponse, cancellationToken, responseStatus);
+        }
     }
 
     private static string FormatCallDuration(long startedAt)
@@ -1620,6 +1715,7 @@ public partial class MainWindow : Window
             EditorSplits = new Dictionary<string, double>(_editorSplits),
             SelectedMethod = selectedMethod,
             RequestDrafts = _requestDrafts.Values.ToList(),
+            SavedRequests = _activeWorkspace.State.SavedRequests,
             Protos = GetSavedProtos(_activeWorkspace),
             Metadata = _metadata.ToList(),
             ServerCertificate = _serverCertificate
@@ -1689,6 +1785,8 @@ public partial class MainWindow : Window
         public Dictionary<string, double>? EditorSplits { get; set; }
         public MethodKey? SelectedMethod { get; set; }
         public List<SavedRequestDraft>? RequestDrafts { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<SavedRequest>? SavedRequests { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public SavedRequestDraft? RequestDraft { get; set; }
         public List<SavedProto> Protos { get; set; } = [];

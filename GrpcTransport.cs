@@ -20,7 +20,8 @@ internal static class GrpcTransport
     public static async Task<GrpcCallResult> CallAsync(string address, string package, ServiceMethod method, byte[] protobufRequest,
         ProtoMessage responseMessage, IReadOnlyDictionary<string, ProtoMessage> messages, IReadOnlyDictionary<string, ProtoEnum> enums,
         IReadOnlyList<GrpcMetadata> metadata,
-        string? trustedCertificateBase64 = null, CancellationToken cancellationToken = default)
+        string? trustedCertificateBase64 = null, CancellationToken cancellationToken = default,
+        GrpcResponseStatus? responseStatus = null)
     {
         var uri = BuildUri(address, package, method);
         using var handler = new HttpClientHandler();
@@ -62,6 +63,7 @@ internal static class GrpcTransport
                 throw new InvalidDataException($"Could not add metadata '{key}' to the request.");
         }
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
+        responseStatus?.Observe(response);
         var body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
         var status = GetHeader(response, "grpc-status");
         var message = GetHeader(response, "grpc-message");
@@ -139,7 +141,7 @@ internal static class GrpcTransport
         return new UriBuilder(baseUri) { Path = "", Query = "", Fragment = "" }.Uri;
     }
 
-    private static string? GetHeader(HttpResponseMessage response, string name)
+    internal static string? GetHeader(HttpResponseMessage response, string name)
     {
         if (response.TrailingHeaders.TryGetValues(name, out var trailers)) return trailers.FirstOrDefault();
         if (response.Headers.TryGetValues(name, out var headers)) return headers.FirstOrDefault();

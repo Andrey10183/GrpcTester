@@ -160,7 +160,7 @@ public partial class MainWindow
         }
     }
 
-    private bool CanManageWorkspaces => !_isClosed && !_loadingProto && _callCancellation is null;
+    private bool CanManageWorkspaces => !_isClosed && !_loadingProto && _callCancellation is null && _savedRequestsRun is null;
 
     private bool ActivateWorkspace(Workspace workspace)
     {
@@ -193,13 +193,13 @@ public partial class MainWindow
         header.Children.Add(title);
 
         var actions = new Button { Margin = new Thickness(0, 0, SidebarActionRightInset, 0) };
-        var openProto = CreateWorkspaceMenuItem("Open .proto", OpenProtoIcon);
-        var reflect = CreateWorkspaceMenuItem("Load from server", ImportWorkspaceIcon);
-        var refresh = CreateWorkspaceMenuItem("Refresh from server", RefreshWorkspaceIcon);
+        var openProto = CreateIconMenuItem("Open .proto", OpenProtoIcon);
+        var reflect = CreateIconMenuItem("Load from server", ImportWorkspaceIcon);
+        var refresh = CreateIconMenuItem("Refresh from server", RefreshWorkspaceIcon);
         refresh.IsEnabled = workspace.Documents.Any(document => document.Reflection is not null);
-        var export = CreateWorkspaceMenuItem("Export", ExportWorkspaceIcon);
-        var rename = CreateWorkspaceMenuItem("Rename", RenameWorkspaceIcon);
-        var delete = CreateWorkspaceMenuItem("Delete", TrashIcon, destructive: true);
+        var export = CreateIconMenuItem("Export", ExportWorkspaceIcon);
+        var rename = CreateIconMenuItem("Rename", RenameWorkspaceIcon);
+        var delete = CreateIconMenuItem("Delete", TrashIcon, destructive: true);
         openProto.Click += async (_, _) => await OpenProtoInWorkspaceAsync(workspace);
         reflect.Click += async (_, _) => await OpenReflectionAsync(workspace);
         refresh.Click += async (_, _) => await RefreshReflectionAsync(workspace);
@@ -246,8 +246,8 @@ public partial class MainWindow
     {
         // The workspace rows already have a one-DIP border around the header.
         WorkspacesMenuButton.Margin = new Thickness(0, 0, SidebarActionRightInset + 1, 0);
-        var create = CreateWorkspaceMenuItem("New workspace", NewWorkspaceIcon);
-        var import = CreateWorkspaceMenuItem("Import workspace", ImportWorkspaceIcon);
+        var create = CreateIconMenuItem("New workspace", NewWorkspaceIcon);
+        var import = CreateIconMenuItem("Import workspace", ImportWorkspaceIcon);
         create.Click += (_, _) => ShowWorkspaceDialog(WorkspacesMenuButton);
         import.Click += async (_, _) => await ImportWorkspaceAsync();
         ConfigureWorkspaceMenu(WorkspacesMenuButton, "Manage workspaces", create, import);
@@ -268,7 +268,7 @@ public partial class MainWindow
         button.Flyout = menu;
     }
 
-    private static MenuItem CreateWorkspaceMenuItem(string label, Geometry icon, bool destructive = false) => new()
+    private static MenuItem CreateIconMenuItem(object label, Geometry icon, bool destructive = false) => new()
     {
         Header = label,
         FontSize = 12,

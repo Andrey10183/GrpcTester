@@ -19,6 +19,15 @@ public sealed class UtilityService : GrpcTester.Server.UtilityService.UtilitySer
             Json = """{"name":"Demo","active":true,"items":[{"id":1,"tags":["alpha","beta"]},{"id":2,"tags":[]}],"meta":{"count":2}}"""
         });
 
+    public override Task<SampleCronResponse> GetSampleCron(SampleCronRequest request, ServerCallContext context) =>
+        Task.FromResult(new SampleCronResponse
+        {
+            WeekdayMorning = "0 9 * * MON-FRI",
+            EveryFifteenMinutes = "*/15 * * * *",
+            FirstDayOfMonth = "30 8 1 * *",
+            MoreSchedules = { "0 18 * JUN-AUG FRI", "0 9 1 * MON", "@daily" }
+        });
+
     public override Task<TimeResponse> GetTime(TimeRequest request, ServerCallContext context)
     {
         var utc = DateTime.UtcNow;

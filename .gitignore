@@ -3,6 +3,7 @@
 [Oo]bj/
 [Aa]rtifacts/
 TestResults/
+/.build-version/
 
 # Visual Studio
 .vs/

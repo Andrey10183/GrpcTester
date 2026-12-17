@@ -15,5 +15,8 @@
               AdditionalImportDirs="Protos\ImportExample\Types" GrpcServices="Server" />
     <Protobuf Include="Protos\ImportExample\Types\b.proto" ProtoRoot="Protos\ImportExample\Types" GrpcServices="None" />
     <Protobuf Include="Protos\test_services.proto" GrpcServices="Server" />
+    <Protobuf Include="Protos\http_annotation_test.proto" ProtoRoot="Protos" GrpcServices="Server" />
+    <Protobuf Include="Protos\google\api\annotations.proto;Protos\google\api\http.proto"
+              ProtoRoot="Protos" GrpcServices="None" />
   </ItemGroup>
 </Project>

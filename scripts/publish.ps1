@@ -27,7 +27,14 @@ elseif (!$Runtime) {
     $Runtime = @("$platform-$architecture")
 }
 
-$bundleInfo = @'
+$versionJson = & $dotnet msbuild $project -nologo -target:PrepareGrpcTesterVersion '-getProperty:VersionPrefix,_GrpcTesterResolvedBuildNumber'
+if ($LASTEXITCODE -ne 0) { throw "Could not reserve a build number (exit code $LASTEXITCODE)." }
+$version = ($versionJson | Out-String | ConvertFrom-Json).Properties
+$releaseVersion = $version.VersionPrefix
+$buildNumber = $version._GrpcTesterResolvedBuildNumber
+Write-Host "Publishing gRPC Tester v${releaseVersion}+build.$buildNumber"
+
+$bundleInfo = @"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -38,11 +45,15 @@ $bundleInfo = @'
     <string>com.grpctester.desktop</string>
     <key>CFBundleName</key>
     <string>gRPC Tester</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$releaseVersion</string>
+    <key>CFBundleVersion</key>
+    <string>$buildNumber</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
 </dict>
 </plist>
-'@
+"@
 
 foreach ($rid in $Runtime) {
     $stage = Join-Path $outputRoot ('.publish-' + [Guid]::NewGuid().ToString('N'))
@@ -53,7 +64,7 @@ foreach ($rid in $Runtime) {
             '--self-contained', 'true', '--output', $stage,
             '-p:UseAppHost=true', '-p:PublishSingleFile=true',
             '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:PublishTrimmed=false',
-            '-p:DebugType=none', '-p:DebugSymbols=false'
+            '-p:DebugType=none', '-p:DebugSymbols=false', "-p:GrpcTesterBuildNumber=$buildNumber"
         )
         & $dotnet @publishArgs
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $rid (exit code $LASTEXITCODE)." }
